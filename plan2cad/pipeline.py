@@ -694,8 +694,9 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 polys, n_dup = scanclean.dedupe_polys(polys)
                 polys, n_arcs = scanclean.fit_arcs(polys, ("ARC-MURS-EXT",), 1.0 * scale)
                 polys, n_par = scanclean.merge_parallel(polys, ("ARC-MURS-INT",), max_gap_mm=380.0)
-                if n_arcs or n_par:
-                    st.stats(arcs_ajustes=n_arcs, doubles_paralleles=n_par)
+                n_fd, n_tid = scanclean.tidy_furniture(polys, scale)
+                if n_arcs or n_par or n_tid:
+                    st.stats(arcs_ajustes=n_arcs, doubles_paralleles=n_par, mobilier_redresse=n_tid, mobilier_ecarte=n_fd)
                 st.stats(doublons_supprimes=n_dup, murs_droits=n_fix, doublons_fusionnes=n_mrg, meubles_regroupes=n_meub, fragments_absorbes=n_abs)
             st.stats(obliques=f"{ost['obliques_droites']} droites, {ost['arcs_nets']} arcs nets, "
                               f"{ost['obliques_alignees']} angles alignés")

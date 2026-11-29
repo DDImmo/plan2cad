@@ -372,3 +372,19 @@ class ArcsEtParalleles(unittest.TestCase):
         out, n = scanclean.merge_parallel([a, b, c], ("ARC-MURS-INT",))
         self.assertEqual(n, 1)
         self.assertEqual([id(q) for q in out], [id(a), id(c)])
+
+
+class MobilierPropre(unittest.TestCase):
+    def test_tidy_furniture(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        wall = Poly(np.array([[0, 0], [10000, 0]], float), "ARC-MURS-EXT", False, 0.0, "arc")
+        tilted = Poly(np.array([[2000, 3000], [3500, 3040], [3500, 4500]], float), "ARC-MOBILIER", False, 0.0, "arc")
+        speck = Poly(np.array([[5000, 5000], [5100, 5050]], float), "ARC-MOBILIER", False, 0.0, "arc")
+        along = Poly(np.array([[1000, 300], [3000, 310], [5000, 290]], float), "ARC-MOBILIER", False, 0.0, "arc")
+        n_det, n_fix = scanclean.tidy_furniture([wall, tilted, speck, along], 100.0)
+        self.assertEqual(speck.layer, "ARC-DETAIL")
+        self.assertEqual(along.layer, "ARC-DETAIL")
+        self.assertEqual(tilted.layer, "ARC-MOBILIER")
+        self.assertAlmostEqual(tilted.pts[0][1], tilted.pts[1][1])
+        self.assertAlmostEqual(tilted.pts[1][0], tilted.pts[2][0])

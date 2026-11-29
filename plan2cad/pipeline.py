@@ -427,9 +427,10 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
         if ext_ > 0:
             scale = opts.known_length_mm / ext_
             info["scale_from_known_length"] = round(scale, 2)
+            st.stats(echelle_longueur_connue=f"1:{scale:.1f} (côté mesuré {ext_:.0f} mm sur le dessin)")
             std_ = min(dimmod.STD_SCALES, key=lambda x: abs(np.log(scale / x)))
-            if abs(scale / std_ - 1) <= 0.03:
-                scale = float(std_)                       # échelle normalisée la plus proche (à 3 % près)
+            if abs(scale / std_ - 1) <= 0.015:
+                scale = float(std_)                       # échelle normalisée la plus proche (à 1,5 % près)
     est_door = None
     if lot == "arc" and opts.openings and not est and not opts.known_length_mm:
         with run.step(tag, "Échelle d'après les portes (ordre de grandeur)") as st:

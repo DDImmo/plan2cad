@@ -691,6 +691,8 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 polys, n_spl = scanclean.split_runs(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 1.0 * scale)
                 polys, n_fix, n_mrg = scanclean.straighten_merge(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 2.0 * scale)
                 polys, n_siege = scanclean.split_chairs(polys, circle_layer="_SIEGE")   # sièges ronds mis de côté…
+                polys, n_sq = scanclean.split_square_chairs(polys, circle_layer="_SIEGE")            # …et sièges carrés
+                n_siege += n_sq
                 polys, n_meub, n_abs = scanclean.group_furniture(polys)                  # …pour regrouper la table seule
                 for _p in polys:
                     if _p.layer == "_SIEGE":

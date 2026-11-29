@@ -479,3 +479,24 @@ class TraitsIrreguliers(unittest.TestCase):
         n = scanclean.drop_irregular([straight, arc, ell, wob])
         self.assertEqual(n, 1)
         self.assertEqual([p.layer for p in (straight, arc, ell, wob)], ["ARC-MOBILIER"] * 3 + ["ARC-DETAIL"])
+
+
+class LongueurConnue(unittest.TestCase):
+    def test_known_length_rescales_to_exterior_side(self):
+        import tempfile
+        from pathlib import Path
+        from plan2cad import recalage as rc
+        from plan2cad.dxf import write_dxf, read_dxf
+        with tempfile.TemporaryDirectory() as d:
+            lvl = Path(d, "B")
+            lvl.mkdir()
+            arc = lvl / "N_ARC.dxf"
+            box = np.array([[0, 0], [20000, 0], [20000, 12000], [0, 12000], [0, 0.0]])
+            write_dxf(str(arc), [("polyline", "ARC-MURS-EXT", box, False)], {"ARC-MURS-EXT": 7})
+            rc.recale_known_length(d, 25000.0, log=lambda *a: None)       # 20 m mesurés, 25 m connus : × 1,25
+            P = np.vstack([e["pts"] for e in read_dxf(str(arc))[0] if e["layer"] == "ARC-MURS-EXT"])
+            self.assertAlmostEqual(float(np.ptp(P, 0).max()), 25000.0, delta=5)
+            self.assertTrue((lvl / "N_ARC.dxf.avant-recalage").exists())
+            rc.recale_known_length(d, 25000.0, log=lambda *a: None)       # idempotent : repart de l'original
+            P = np.vstack([e["pts"] for e in read_dxf(str(arc))[0] if e["layer"] == "ARC-MURS-EXT"])
+            self.assertAlmostEqual(float(np.ptp(P, 0).max()), 25000.0, delta=5)

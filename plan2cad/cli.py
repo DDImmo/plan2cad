@@ -67,7 +67,7 @@ def _common(p: argparse.ArgumentParser):
     g.add_argument("--no-recalage", action="store_true", help="ne jamais recaler l'échelle sur les surfaces écrites (actif par défaut avec --scale auto)")
     g.add_argument("--scale-from-areas", action="store_true",
                    help="après traitement, recale l'échelle de chaque niveau sur les surfaces écrites (« 13 m² ») si elles "
-                        "sont cohérentes entre elles (≥ 5 pièces, même facteur à 5 % près, écart > 4 %) ; originaux gardés "
+                        "sont cohérentes entre elles (≥ 5 pièces, même facteur à 5 %% près, écart > 4 %%) ; originaux gardés "
                         "en .avant-recalage")
     sg = p.add_argument_group("sécurité (fichiers non fiables)")
     sg.add_argument("--allow-dir", action="append", default=[], metavar="DOSSIER",
@@ -285,6 +285,10 @@ def cmd_build(a):
 def _recale(a, outdir):
     """Recalage sur les surfaces écrites : demandé (--scale-from-areas) ou par défaut quand l'échelle est « auto »
     (les surfaces n'agissent que si ≥ 5 pièces concordent). Une échelle imposée (--scale N) n'est jamais modifiée sans demande."""
+    if getattr(a, "known_length", None):                        # une longueur donnée par la personne prime sur les surfaces écrites
+        from .recalage import recale_known_length
+        recale_known_length(outdir, a.known_length)
+        return
     if getattr(a, "no_recalage", False):
         return
     if getattr(a, "scale_from_areas", False) or a.scale == "auto":

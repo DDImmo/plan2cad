@@ -78,3 +78,60 @@ def recale_tree(outdir, log=print):
             f"dispersion {res['dispersion_pct']} %) -> {', '.join(touched)}")
         done.append(rec)
     return done
+
+
+def recale_known_length(outdir, known_mm: float, log=print):
+    """Cale l'échelle de chaque niveau sur une longueur réelle connue (`--known-length`) : le facteur est le rapport entre
+    cette longueur et le plus grand côté de l'enveloppe extérieure (ARC-MURS-EXT ; à défaut tous les murs) du DXF d'origine.
+    Mesuré sur la géométrie finale, donc plus juste que le dessin brut. Écart < 0,5 % ignoré ; originaux gardés en
+    .avant-recalage ; les métrés du niveau sont recalculés."""
+    import numpy as np
+    from .dxf import read_dxf
+    done = []
+    for arc in sorted(Path(outdir).rglob("*_ARC.dxf")):
+        if "steps" in arc.parts:
+            continue
+        prefix = arc.name[:-len("_ARC.dxf")]
+        base = arc.with_name(arc.name + ".avant-recalage")
+        src = base if base.exists() else arc
+        try:
+            ents = read_dxf(src)[0]
+        except Exception as e:
+            log(f"  longueur connue : lecture impossible de {arc.name} ({e})")
+            continue
+        for layers in (("ARC-MURS-EXT",), ("ARC-MURS-EXT", "ARC-MURS-INT", "ARC-MURS-TRAME")):
+            pts = [np.asarray(e["pts"], float) for e in ents if e["layer"] in layers and len(e["pts"])]
+            if pts:
+                break
+        if not pts:
+            log(f"  longueur connue : aucun mur dans {arc.name}")
+            continue
+        P = np.vstack(pts)
+        side = float(np.ptp(P, 0).max())
+        if side <= 0:
+            continue
+        fac = known_mm / side
+        if abs(fac - 1.0) < 0.005:
+            log(f"  longueur connue : {prefix} déjà à l'échelle (facteur {fac:.4f})")
+            continue
+        touched = []
+        for f in sorted(arc.parent.glob("*.dxf")):
+            if f.name == f"{prefix}.dxf" or f.name.startswith(f"{prefix}_"):
+                if f.name.endswith("_pieces.dxf"):
+                    continue
+                bak = f.with_name(f.name + ".avant-recalage")
+                if not bak.exists():
+                    shutil.copy2(f, bak)
+                rescale_dxf(bak, f, fac)
+                touched.append(f.name)
+        try:
+            from . import metres as mt
+            mt.run_on_dxf(arc)
+        except Exception as e:                                  # les métrés se relancent à la main au besoin
+            log(f"  longueur connue : métrés non recalculés ({e})")
+        rec = dict(niveau=prefix, methode="longueur connue", facteur=round(fac, 4), cote_mesuree_mm=round(side), cote_connue_mm=round(known_mm),
+                   fichiers=touched)
+        (arc.parent / f"{prefix}_recalage.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"  longueur connue : {prefix} × {fac:.4f} (côté {side/1000:.2f} m -> {known_mm/1000:.2f} m) -> {', '.join(touched)}")
+        done.append(rec)
+    return done

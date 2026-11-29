@@ -418,3 +418,17 @@ class PetitsMursEtFacade(unittest.TestCase):
         self.assertEqual((d, m), (1, 1))
         self.assertEqual((scrib.layer, hook.layer), ("ARC-MOBILIER", "ARC-DETAIL"))
         self.assertAlmostEqual(tilt.pts[0][1], tilt.pts[1][1])
+
+
+class PortesEnMobilier(unittest.TestCase):
+    def test_door_arc_near_wall_is_recovered(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        wall = Poly(np.array([[-3000, 0], [3000, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        t = np.linspace(0, np.pi / 2, 8)
+        arc = np.c_[900 * np.cos(t), 900 * np.sin(t)]
+        door = Poly(arc, "ARC-MOBILIER", False, 0.0, "arc")
+        far = Poly(arc + np.array([0, 6000.0]), "ARC-MOBILIER", False, 0.0, "arc")       # même forme, loin de tout mur : un meuble
+        out, n = scanclean.furniture_door_arcs([wall, door, far])
+        self.assertEqual(n, 1)
+        self.assertEqual(sorted(p.layer for p in out), ["ARC-MOBILIER", "ARC-MURS-INT", "ARC-PORTE"])

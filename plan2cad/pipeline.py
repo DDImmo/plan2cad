@@ -695,6 +695,8 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 for _p in polys:
                     if _p.layer == "_SIEGE":
                         _p.layer = "ARC-MOBILIER"
+                polys, n_meub2, n_abs2 = scanclean.group_furniture(polys, gap_mm=260.0, fit_tol_mm=70.0)   # bureaux dessinés à main levée
+                n_meub += n_meub2; n_abs += n_abs2
                 polys, n_dup = scanclean.dedupe_polys(polys)
                 polys, n_arcs = scanclean.fit_arcs(polys, ("ARC-MURS-EXT",), 1.0 * scale)
                 polys, n_par = scanclean.merge_parallel(polys, ("ARC-MURS-INT",), max_gap_mm=380.0)
@@ -716,7 +718,8 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 # arcs de porte rangés en INT, meubles collés aux murs, traits de façade de travers : après le réseau de murs
                 # (sinon les jambages qui touchaient l'arc seraient vus comme isolés)
                 polys, n_rd, n_rm, n_re = scanclean.reclassify_small_int(polys)
-                st.stats(arcs_porte_corriges=n_rd, murs_vers_meubles=n_rm, facades_corrigees=n_re)
+                polys, n_rd2 = scanclean.furniture_door_arcs(polys)
+                st.stats(arcs_porte_corriges=n_rd + n_rd2, murs_vers_meubles=n_rm, facades_corrigees=n_re)
                 # murs en double trait (deux faces parallèles) : axe + épaisseur réelle
                 wl3 = [q.pts for q in polys if q.layer in ("ARC-MURS-INT", "ARC-MURS-EXT")]
                 if wl3:

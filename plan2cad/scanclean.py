@@ -504,3 +504,51 @@ def reclassify_small_int(polys, max_ext_mm: float = 1300.0, axis_tol_deg: float 
                 p.pts = Q; n_ext += 1
         out.append(p)
     return out, n_door, n_mob, n_ext
+
+
+def furniture_door_arcs(polys, reach_mm: float = 450.0, max_ext_mm: float = 2500.0):
+    """Récupère les arcs de porte rangés en mobilier : un tracé ARC-MOBILIER de ≥ 4 sommets dont un sous-arc épouse un cercle de
+    0,6–1,2 m de rayon sur 50–125° (arc + vantail) et dont une extrémité touche un mur (EXT / INT / trame) est une porte
+    → ARC-PORTE (le reste du tracé reste du mobilier). Renvoie (liste, nb portes)."""
+    from scipy.spatial import cKDTree
+    W = []
+    for p in polys:
+        if p.layer in ("ARC-MURS-EXT", "ARC-MURS-INT", "ARC-MURS-TRAME"):
+            P = np.asarray(p.pts, float)
+            for a, b in zip(P[:-1], P[1:]):
+                n = max(1, int(np.hypot(*(b - a)) / 100.0))
+                W.append(a + (b - a) * np.linspace(0, 1, n + 1)[:-1, None])
+    if not W:
+        return polys, 0
+    tree = cKDTree(np.vstack(W))
+    out, n = [], 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer != "ARC-MOBILIER" or p.closed or len(P) < 4 or np.ptp(P, 0).max() > max_ext_mm:
+            out.append(p)
+            continue
+        best = None
+        for i in range(len(P) - 3):
+            for j in range(i + 3, len(P)):
+                c = _fit_circle(P[i:j + 1])
+                if c is None or c[3] > 0.08 * c[2] or not (600.0 <= c[2] <= 1200.0):
+                    break
+                a = np.unwrap(np.arctan2(P[i:j + 1, 1] - c[1], P[i:j + 1, 0] - c[0]))
+                if not (50.0 <= np.degrees(abs(a[-1] - a[0])) <= 125.0):
+                    continue
+                if min(tree.query(P[i])[0], tree.query(P[j])[0]) > reach_mm:
+                    continue
+                L = float(np.hypot(*(P[j] - P[i])))
+                if best is None or L > best[0]:
+                    best = (L, i, j)
+        if best is None or best[0] < 0.5 * np.ptp(P, 0).max():
+            out.append(p)
+            continue
+        _, i, j = best
+        if i >= 1:
+            out.append(Poly(P[:i + 1], p.layer, False, p.width, p.disc))
+        out.append(Poly(P[i:j + 1], "ARC-PORTE", False, p.width, p.disc))
+        if len(P) - j >= 2:
+            out.append(Poly(P[j:], p.layer, False, p.width, p.disc))
+        n += 1
+    return out, n

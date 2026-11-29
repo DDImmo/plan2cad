@@ -432,3 +432,18 @@ class PortesEnMobilier(unittest.TestCase):
         out, n = scanclean.furniture_door_arcs([wall, door, far])
         self.assertEqual(n, 1)
         self.assertEqual(sorted(p.layer for p in out), ["ARC-MOBILIER", "ARC-MURS-INT", "ARC-PORTE"])
+
+
+class SiegesCarres(unittest.TestCase):
+    def test_u_shaped_chair_becomes_rectangle(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        pts = np.array([[0, 0], [2000, 0], [2000, 300], [2450, 300], [2450, -150], [2900, -150], [4000, -150]], float)
+        # table (0→2000), puis siège en U : (2000,300) (2450,300) (2450,-150) (2000,-150)… construit explicitement :
+        chair = np.array([[2000, 0], [2000, 450], [2450, 450], [2450, 0]], float)
+        p = Poly(np.vstack([[[0, 0]], chair, [[4000, 0]]]), "ARC-MOBILIER", False, 0.0, "arc")
+        out, n = scanclean.split_square_chairs([p], circle_layer="_SIEGE")
+        self.assertEqual(n, 1)
+        ch = [q for q in out if q.layer == "_SIEGE"]
+        self.assertEqual(len(ch), 1)
+        self.assertTrue(ch[0].closed)

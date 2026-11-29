@@ -552,3 +552,48 @@ def furniture_door_arcs(polys, reach_mm: float = 450.0, max_ext_mm: float = 2500
             out.append(Poly(P[j:], p.layer, False, p.width, p.disc))
         n += 1
     return out, n
+
+
+def split_square_chairs(polys, layer: str = "ARC-MOBILIER", circle_layer: str = "ARC-MOBILIER",
+                        side_mm=(250.0, 750.0), angle_tol_deg: float = 30.0):
+    """Sépare les sièges carrés accrochés à une table : trois côtés consécutifs formant un « U » (deux angles d'environ 90°
+    dans le même sens, côtés de 25 à 75 cm, branches d'égale longueur, ouverture côté table) sont un siège. Il devient un
+    rectangle propre ; le reste du tracé est conservé. Renvoie (liste, nb de sièges)."""
+    out, n = [], 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer != layer or p.closed or len(P) < 4:
+            out.append(p)
+            continue
+        pieces, chairs, i, start = [], [], 0, 0
+        while i <= len(P) - 4:
+            a, b, c = P[i + 1] - P[i], P[i + 2] - P[i + 1], P[i + 3] - P[i + 2]
+            la, lb, lc = (float(np.hypot(*v)) for v in (a, b, c))
+            ok = False
+            if min(la, lb, lc) >= 150.0 and side_mm[0] <= lb <= side_mm[1] and max(la, lc) <= side_mm[1]:
+                def turn(u, v):
+                    return np.degrees(np.arctan2(u[0] * v[1] - u[1] * v[0], u @ v))
+                t1, t2 = turn(a, b), turn(b, c)
+                if (t1 * t2 > 0 and abs(abs(t1) - 90) <= angle_tol_deg and abs(abs(t2) - 90) <= angle_tol_deg
+                        and abs(la - lc) <= 0.4 * max(la, lc)
+                        and float(np.hypot(*(P[i + 3] - P[i]))) <= 1.35 * lb):
+                    ok = True
+            if ok:
+                if i - start >= 1:
+                    pieces.append(P[start:i + 1])
+                chairs.append(P[i:i + 4].copy())
+                start = i = i + 3
+            else:
+                i += 1
+        if not chairs:
+            out.append(p)
+            continue
+        if len(P) - start >= 2:
+            pieces.append(P[start:])
+        for Q in pieces:
+            if len(Q) >= 2:
+                out.append(Poly(Q, p.layer, False, p.width, p.disc))
+        for C in chairs:
+            out.append(Poly(C, circle_layer, True, p.width, p.disc))
+            n += 1
+    return out, n

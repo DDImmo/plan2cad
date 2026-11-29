@@ -493,7 +493,7 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 def _plausible(sd_):
                     q_ = np.asarray(sd_["rect"], float) * mm_px * scale / 1000.0
                     ext_ = q_.max(0) - q_.min(0)
-                    return max(ext_) <= 8.0 and min(ext_) >= 0.5 and sd_.get("marches", 0) >= 4
+                    return max(ext_) <= 6.0 and min(ext_) >= 0.5 and sd_.get("marches", 0) >= 4
                 n_all = len(stairs)
                 stairs = [sd_ for sd_ in stairs if _plausible(sd_)]
                 if len(stairs) < n_all:
@@ -692,6 +692,10 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 polys, n_fix, n_mrg = scanclean.straighten_merge(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 2.0 * scale)
                 polys, n_meub, n_abs = scanclean.group_furniture(polys)
                 polys, n_dup = scanclean.dedupe_polys(polys)
+                polys, n_arcs = scanclean.fit_arcs(polys, ("ARC-MURS-EXT",), 1.0 * scale)
+                polys, n_par = scanclean.merge_parallel(polys, ("ARC-MURS-INT",), max_gap_mm=380.0)
+                if n_arcs or n_par:
+                    st.stats(arcs_ajustes=n_arcs, doubles_paralleles=n_par)
                 st.stats(doublons_supprimes=n_dup, murs_droits=n_fix, doublons_fusionnes=n_mrg, meubles_regroupes=n_meub, fragments_absorbes=n_abs)
             st.stats(obliques=f"{ost['obliques_droites']} droites, {ost['arcs_nets']} arcs nets, "
                               f"{ost['obliques_alignees']} angles alignés")

@@ -150,3 +150,49 @@ def group_furniture(polys, gap_mm: float = 120.0, small_max_mm: float = 900.0, f
         n_meubles += 1
     out = [p for p in polys if id(p) not in absorbed_ids] + new
     return out, n_meubles, len(absorbed_ids)
+
+
+PRIORITE = ("ARC-PORTE", "ARC-FENETRE", "ARC-MURS-EXT", "ARC-MURS-INT", "ARC-ESCALIER", "ARC-MOBILIER", "ARC-DETAIL")
+
+
+def dedupe_polys(polys, tol_mm: float = 70.0, cover: float = 0.7, step_mm: float = 60.0):
+    """Supprime les tracés qui en recouvrent un autre (doubles lignes). Un tracé dont au moins `cover` de la longueur est à
+    moins de `tol_mm` d'un autre est retiré : dans un même calque, le plus court (ou le moins dense) ; entre calques, celui
+    de moindre priorité (porte > fenêtre > façade > mur > escalier > mobilier > détail). La trame (aide aux métrés) et les
+    textes non lus ne sont pas touchés. Renvoie (nouvelle liste, nb retirés)."""
+    from scipy.spatial import cKDTree
+    cand = [p for p in polys if p.layer in PRIORITE and len(p.pts) >= 2]
+    if len(cand) < 2:
+        return polys, 0
+    D = []
+    for p in cand:
+        P = np.asarray(p.pts, float)
+        out = []
+        for a, b in zip(P[:-1], P[1:]):
+            n = max(1, int(np.hypot(*(b - a)) / step_mm))
+            t = np.linspace(0, 1, n + 1)[:-1]
+            out.append(a + (b - a) * t[:, None])
+        out.append(P[-1:])
+        D.append(np.vstack(out))
+    allp = np.vstack(D)
+    own = np.concatenate([[i] * len(d) for i, d in enumerate(D)])
+    tree = cKDTree(allp)
+    rank = {l: r for r, l in enumerate(PRIORITE)}
+    length = [float(np.hypot(*np.diff(np.asarray(p.pts, float), axis=0).T).sum()) for p in cand]
+    dead = set()
+    order = sorted(range(len(cand)), key=lambda i: (-rank[cand[i].layer], length[i]))      # on examine d'abord les moins prioritaires / plus courts
+    for i in order:
+        if len(D[i]) < 3:
+            continue
+        hit = {}
+        for nb in tree.query_ball_point(D[i], tol_mm):
+            for j in set(own[nb].tolist()) - {i} - dead:
+                hit[j] = hit.get(j, 0) + 1
+        for j, c in hit.items():
+            if c < cover * len(D[i]):
+                continue
+            ri, rj = rank[cand[i].layer], rank[cand[j].layer]
+            if rj < ri or (rj == ri and (length[j] > length[i] or (length[j] == length[i] and j < i))):
+                dead.add(i)
+                break
+    return [p for p in polys if not any(p is cand[i] for i in dead)], len(dead)

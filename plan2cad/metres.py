@@ -29,6 +29,7 @@ WALL_LAYERS = ("ARC-MURS-INT", "ARC-MURS-EXT", "ARC-MURS-TRAME")
 MIN_WALL_MM = 600.0
 SMALL_UNLABELLED_M2 = 1.0     # sous ce seuil, une zone sans surface écrite n'est pas comptée comme pièce
 FURNITURE_MAX_M2 = 3.5        # une zone fermée plus petite, sans porte et adossée à une seule pièce est du mobilier
+CUT_LAYERS = ("ARC-MOBILIER", "ARC-DETAIL")      # traits pouvant être un mur manquant (découpe automatique d'une pièce trop grande)
 WINDOW_LAYER = "ARC-FENETRE"
 DOOR_LAYER = "ARC-PORTE"
 
@@ -78,8 +79,85 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
     free = cv2.morphologyEx(free, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(free, connectivity=4)
 
-    rooms = []
     areas_txt = [(printed_area(t["s"]), np.asarray(t["pos"], float)) for t in texts if printed_area(t["s"]) is not None]
+
+    # pièce trop grande par rapport à sa surface écrite : un mur manque (tracé pris pour du mobilier ou du détail). On essaie, comme
+    # cloison, chaque trait droit H/V de ces calques prolongé jusqu'aux murs ; on garde celui qui rapproche le plus la pièce de sa
+    # surface écrite, seulement si l'écart tombe sous 30 %.
+    n_cuts = 0
+    if areas_txt:
+        cands = []
+        for e in ents:
+            if e["type"] == "poly" and e["layer"] in CUT_LAYERS:
+                P = np.asarray(e["pts"], float)
+                for p0, p1 in zip(P[:-1], P[1:]):
+                    d = p1 - p0
+                    L = float(np.hypot(*d))
+                    if L >= 1000.0:
+                        ang = np.degrees(np.arctan2(abs(d[1]), abs(d[0])))
+                        if ang <= 6.0 or ang >= 84.0:
+                            cands.append((p0, p1, ang <= 6.0))
+        extra = []
+        def _px(p):
+            return np.array([(p[0] - org[0]) / px_mm, (p[1] - org[1]) / px_mm])
+        def _reach(pt, step, hit, lim=int(15000 / px_mm)):
+            q = pt.copy()
+            for _ in range(lim):
+                q = q + step
+                xi, yi = int(round(q[0])), int(round(q[1]))
+                if not (0 <= xi < W and 0 <= yi < H) or sealed[yi, xi] != 0:
+                    return q
+            return q
+        done_lbl = set()
+        for _it in range(3):
+            changed = False
+            for i in range(1, n):
+                x, y, w, h, npx = stats[i]
+                if i in done_lbl or x == 0 or y == 0 or x + w >= W or y + h >= H:
+                    continue
+                A = npx * px_mm * px_mm / 1e6
+                inside_txt = [(a_, p) for a_, p in areas_txt if 0 <= int(round(_px(p)[1])) < H and 0 <= int(round(_px(p)[0])) < W
+                              and lab[int(round(_px(p)[1])), int(round(_px(p)[0]))] == i]
+                if len(inside_txt) != 1:
+                    continue
+                P_, tp = inside_txt[0]
+                if A < 1.6 * P_ or A - P_ < 6.0:
+                    continue
+                mask = (lab == i).astype(np.uint8)
+                tpx = _px(tp)
+                best = None
+                for p0, p1, horiz in cands:
+                    a0, a1 = _px(p0), _px(p1)
+                    mid = (a0 + a1) / 2
+                    xm, ym = int(round(mid[0])), int(round(mid[1]))
+                    if not (0 <= xm < W and 0 <= ym < H) or lab[ym, xm] != i:
+                        continue
+                    d = np.array([1.0, 0.0]) if horiz else np.array([0.0, 1.0])
+                    e0, e1 = _reach(mid, -d, True), _reach(mid, d, True)
+                    m2 = mask.copy()
+                    cv2.line(m2, (int(round(e0[0])), int(round(e0[1]))), (int(round(e1[0])), int(round(e1[1]))), 0, 3)
+                    nn, l2, st2, _c = cv2.connectedComponentsWithStats(m2, connectivity=4)
+                    tl = l2[int(round(tpx[1])), int(round(tpx[0]))]
+                    if tl == 0:
+                        continue
+                    A2 = st2[tl][4] * px_mm * px_mm / 1e6
+                    err = abs(A2 - P_) / P_
+                    if A2 < 0.9 * A and (best is None or err < best[0]):
+                        best = (err, e0, e1)
+                if best is not None and best[0] <= 0.30:
+                    extra.append((best[1], best[2]))
+                    changed = True
+                    done_lbl.add(i)
+                    cv2.line(sealed, (int(round(best[1][0])), int(round(best[1][1]))), (int(round(best[2][0])), int(round(best[2][1]))), 255, 3)
+            if not changed:
+                break
+            free = (sealed == 0).astype(np.uint8)
+            free = cv2.morphologyEx(free, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+            n, lab, stats, _ = cv2.connectedComponentsWithStats(free, connectivity=4)
+            done_lbl = set()
+        n_cuts = len(extra)
+
+    rooms = []
     for i in range(1, n):
         x, y, w, h, npx = stats[i]
         if x == 0 or y == 0 or x + w >= W or y + h >= H:                      # touche le bord : extérieur
@@ -170,7 +248,7 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
         if r_["surface_lue_m2"] is None and r_["surface_m2"] < SMALL_UNLABELLED_M2:
             continue                                   # débris < 1 m² sans surface écrite (quarts de porte, mobilier, bouts de mur)
         out.append(r_)
-    info = dict(px_mm=px_mm, grille=[W, H], pieces=len(out), portes_fermees=len(doors), fenetres=len(wins), origine_mm=org.tolist())
+    info = dict(px_mm=px_mm, grille=[W, H], decoupes_auto=n_cuts, pieces=len(out), portes_fermees=len(doors), fenetres=len(wins), origine_mm=org.tolist())
     return out, info
 
 

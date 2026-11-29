@@ -402,3 +402,19 @@ class SiegesRonds(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertEqual([q.layer for q in out].count("_SIEGE"), 1)
         self.assertTrue(any(q.layer == "ARC-MOBILIER" and np.ptp(q.pts[:, 0]) >= 2900 for q in out))
+
+
+class PetitsMursEtFacade(unittest.TestCase):
+    def test_reclassify(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        t = np.linspace(0, np.pi / 2, 8)
+        arc = np.c_[900 * np.cos(t), 900 * np.sin(t)]
+        door = Poly(np.vstack([[[0, -800]], arc]), "ARC-MURS-INT", False, 0.0, "arc")
+        scrib = Poly(np.array([[0, 0], [300, 120], [150, 400], [500, 300], [400, 700], [800, 650], [700, 900], [900, 1000]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        tilt = Poly(np.array([[0, 0], [5000, -300]], float), "ARC-MURS-EXT", False, 0.0, "arc")
+        hook = Poly(np.array([[0, 0], [100, 420]], float), "ARC-MURS-EXT", False, 0.0, "arc")
+        _, d, m, e = scanclean.reclassify_small_int([door, scrib, tilt, hook])
+        self.assertEqual((d, m), (1, 1))
+        self.assertEqual((scrib.layer, hook.layer), ("ARC-MOBILIER", "ARC-DETAIL"))
+        self.assertAlmostEqual(tilt.pts[0][1], tilt.pts[1][1])

@@ -449,3 +449,58 @@ def split_chairs(polys, tol_mm: float = 45.0, r_mm=(180.0, 450.0), min_span_deg:
             out.append(Poly(C, circle_layer, True, p.width, p.disc))
             n += 1
     return out, n
+
+
+def reclassify_small_int(polys, max_ext_mm: float = 1300.0, axis_tol_deg: float = 8.0):
+    """Nettoie les petits tracés de murs :
+      * dans un tracé INT court (≥ 5 sommets, ≤ 2,5 m), le plus long sous-arc qui épouse un cercle de 0,6 à 1,2 m de rayon sur
+        50–125° est un arc de porte → ARC-PORTE (le reste du tracé, par exemple le mur qui le prolonge, reste en mur) ;
+        sans arc de porte, un tracé sinueux de moins de `max_ext_mm` est un meuble collé au mur → ARC-MOBILIER ;
+      * un segment EXT presque horizontal/vertical (≤ `axis_tol_deg`) est redressé ; un petit segment EXT de travers (< 800 mm)
+        ou minuscule (< 100 mm) n'est pas un mur → ARC-DETAIL.
+    Renvoie (nouvelle liste, nb portes, nb meubles, nb façades corrigées)."""
+    out = []
+    n_door = n_mob = n_ext = 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer == "ARC-MURS-INT" and not p.closed and len(P) >= 5 and np.ptp(P, 0).max() <= 2500.0:
+            best = None
+            for i in range(len(P) - 3):
+                for j in range(i + 3, len(P)):
+                    c = _fit_circle(P[i:j + 1])
+                    if c is None or c[3] > 0.10 * c[2] or not (600.0 <= c[2] <= 1200.0):
+                        break
+                    a = np.unwrap(np.arctan2(P[i:j + 1, 1] - c[1], P[i:j + 1, 0] - c[0]))
+                    if 50.0 <= np.degrees(abs(a[-1] - a[0])) <= 125.0:
+                        L = float(np.hypot(*(P[j] - P[i])))
+                        if best is None or L > best[0]:
+                            best = (L, i, j)
+            if best is not None and best[0] >= 0.5 * np.ptp(P, 0).max():
+                _, i, j = best
+                if i >= 1:
+                    out.append(Poly(P[:i + 1], p.layer, False, p.width, p.disc))
+                out.append(Poly(P[i:j + 1], "ARC-PORTE", False, p.width, p.disc))
+                out.append(Poly(P[i:j + 1].copy(), "ARC-MURS-TRAME", False, p.width, p.disc))   # le tracé d'arc continue à fermer les pièces (couche masquée)
+                if len(P) - j >= 2:
+                    out.append(Poly(P[j:], p.layer, False, p.width, p.disc))
+                n_door += 1
+                continue
+            e = np.ptp(P, 0)
+            if len(P) >= 8 and e.max() <= max_ext_mm and e.min() >= 0.4 * e.max():      # forme compacte et sinueuse, pas un bout de mur bruité
+                p.layer = "ARC-MOBILIER"; n_mob += 1
+        elif p.layer == "ARC-MURS-EXT" and not p.closed and len(P) == 2:
+            d = P[1] - P[0]
+            L = float(np.hypot(*d))
+            ang = np.degrees(np.arctan2(abs(d[1]), abs(d[0])))
+            off = min(ang, 90.0 - ang)
+            if L < 100.0 or (L < 800.0 and off > 5.0):
+                p.layer = "ARC-DETAIL"; n_ext += 1
+            elif 0.0 < off <= axis_tol_deg:
+                Q = P.copy()
+                if ang <= 45:
+                    Q[:, 1] = Q[:, 1].mean()
+                else:
+                    Q[:, 0] = Q[:, 0].mean()
+                p.pts = Q; n_ext += 1
+        out.append(p)
+    return out, n_door, n_mob, n_ext

@@ -248,3 +248,15 @@ class FacadeGeometrique(unittest.TestCase):
         b = Poly(np.array([[0, 0], [3000, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
         self.assertEqual(scanwalls.drop_stubs([a, b]), 1)
         self.assertEqual((a.layer, b.layer), ("ARC-DETAIL", "ARC-MURS-INT"))
+
+
+class ArcsDePorteSurMur(unittest.TestCase):
+    def test_free_arc_is_furniture_wall_arc_is_door(self):
+        from plan2cad import scanwalls
+        from plan2cad.model import Poly
+        t = np.linspace(0, np.pi / 2, 12)
+        mk = lambda cx, cy: Poly(np.c_[cx + 800 * np.cos(t), cy + 800 * np.sin(t)], "ARC-MOBILIER", False, 0.0, "arc")
+        on_wall, free = mk(0, 0), mk(5000, 5000)
+        n = scanwalls.door_arc_polys([on_wall, free], 100.0, segs_mm=[(-3000, 0, 3000, 0)])
+        self.assertEqual(n, 1)
+        self.assertEqual((on_wall.layer, free.layer), ("ARC-PORTE", "ARC-MOBILIER"))

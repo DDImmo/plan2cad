@@ -519,6 +519,15 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                     nb_ = tr_.query_ball_point(cen[ii], max(3.0 * siz[ii], 0.8 * lim))
                     if len(nb_) >= 3 and not (wt and base_[ii][2] >= 0.75 * wt):
                         unread.add(int(ii))
+        near_text = set()
+        if unread and phr:
+            for ii in unread:
+                cx_, cy_ = cen[ii]
+                for p_ in phr:
+                    m_ = 1.5 * p_["h"]
+                    if p_["x"] - m_ <= cx_ <= p_["x"] + p_["w"] + m_ and p_["y"] - m_ <= cy_ <= p_["y"] + p_["h"] + m_:
+                        near_text.add(ii)
+                        break
         if cote_idx:
             base = per_class.get("__ink__", [])
             for pi_, phi in cote_idx.items():
@@ -542,7 +551,9 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                     polys.append(Poly(world, override[pi], closed, wpx * k, "arc"))
                     continue
                 if lot == "arc" and cname == "__ink__" and pi in unread:
-                    polys.append(Poly(world, "Z-TEXTE-NON-LU", closed, wpx * k, "arc"))     # lettres que l'OCR n'a pas su lire
+                    # lettres que l'OCR n'a pas su lire : seulement à côté d'un texte lu (même ligne / même étiquette) ;
+                    # loin de tout texte ce sont des symboles de mobilier (chaises, détails de tables), pas des lettres
+                    polys.append(Poly(world, "Z-TEXTE-NON-LU" if pi in near_text else "ARC-MOBILIER", closed, wpx * k, "arc"))
                     continue
                 if lot == "arc":
                     layer = DISCIPLINES["arc"]["default"]
@@ -591,7 +602,7 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 st.stats(murs_redresses=nsn)
             sw_mm = [(d_["cx"] * k, (H - d_["cy"]) * k, d_["r_px"] * k) for d_ in swing]
             n_mob, n_arc = scanwalls.demote_non_walls(polys, tw_mm, 2.5 * scale, sw_mm, min_share=0.25)
-            n_arc += scanwalls.door_arc_polys(polys, scale)
+            n_arc += scanwalls.door_arc_polys(polys, scale, segs_mm=tw_mm)
             if n_mob or n_arc:
                 st.stats(mobilier_hors_murs=n_mob, arcs_de_porte=n_arc)
             for x0_, y0_, x1_, y1_ in tw:
@@ -625,7 +636,7 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
         if dims:
             st.stats(cotes=len(dims))
         if unread:
-            st.stats(lettres_non_lues=len(unread))
+            st.stats(lettres_non_lues=len(near_text), symboles_de_mobilier=len(unread) - len(near_text))
         if openings or stairs:
             st.stats(ouvertures=len(openings), escaliers=len(stairs),
                      marches=sum(s_["marches"] for s_ in stairs))

@@ -199,10 +199,20 @@ def keep_networks(segs, min_len_px: float, tol_px: float = 8.0):
     return [s for i, s in enumerate(segs) if tot[f(i)] >= min_len_px]
 
 
-def door_arc_polys(polys, scale: float, layers=("ARC-MURS-INT", "ARC-MOBILIER", "ARC-DETAIL")):
+def door_arc_polys(polys, scale: float, layers=("ARC-MURS-INT", "ARC-MOBILIER", "ARC-DETAIL"), segs_mm=None, hinge_tol_mm: float = 400.0):
     """Passe en ARC-PORTE les tracés qui sont un arc de cercle de battant : rayon 0,5 à 1,3 m, ouverture ≤ 110°, ajustement
-    serré (rms ≤ 6 % du rayon). Les tables rondes (360°) et les petits arcs de mobilier ne passent pas."""
+    serré (rms ≤ 6 % du rayon). Les tables rondes (360°) et les petits arcs de mobilier ne passent pas. Si `segs_mm` (trame
+    des murs) est donné, le centre de l'arc (la charnière) doit être sur un mur : les arcs de chaises n'y sont pas."""
     import numpy as np
+    from scipy.spatial import cKDTree
+    tree = None
+    if segs_mm is not None and len(segs_mm):
+        pts_ = []
+        for x0, y0, x1, y1 in segs_mm:
+            m_ = max(2, int(np.hypot(x1 - x0, y1 - y0) / 100.0))
+            t_ = np.linspace(0, 1, m_ + 1)
+            pts_.append(np.stack([x0 + (x1 - x0) * t_, y0 + (y1 - y0) * t_], axis=1))
+        tree = cKDTree(np.vstack(pts_))
     n = 0
     for p in polys:
         if p.layer not in layers or len(p.pts) < 4:
@@ -225,6 +235,8 @@ def door_arc_polys(polys, scale: float, layers=("ARC-MURS-INT", "ARC-MOBILIER", 
             continue
         ang = np.unwrap(np.arctan2(P[:, 1] - c[1], P[:, 0] - c[0]))
         span = abs(float(np.degrees(ang[-1] - ang[0])))
+        if tree is not None and tree.query(c)[0] > hinge_tol_mm:
+            continue
         if 40.0 <= span <= 110.0 and abs(np.degrees(np.diff(ang))).max() < 60:
             p.layer = "ARC-PORTE"
             n += 1

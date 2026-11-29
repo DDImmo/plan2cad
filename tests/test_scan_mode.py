@@ -224,3 +224,27 @@ class ScanSeparation(unittest.TestCase):
         self.assertEqual(scanwalls.door_arc_polys([arc, wall], 100.0), 1)
         self.assertEqual(arc.layer, "ARC-PORTE")
         self.assertEqual(wall.layer, "ARC-MURS-INT")
+
+
+class FacadeGeometrique(unittest.TestCase):
+    def test_outer_ring_is_facade_interior_is_not(self):
+        from plan2cad import scanwalls
+        from plan2cad.model import Poly
+        mk = lambda pts, lay="ARC-MURS-INT": Poly(np.array(pts, float), lay, False, 0.0, "arc")
+        outer = [mk([[0, 0], [12000, 0]]), mk([[12000, 0], [12000, 9000]]), mk([[12000, 9000], [0, 9000]]), mk([[0, 9000], [0, 0]])]
+        inner = [mk([[6000, 0], [6000, 9000]]), mk([[0, 4500], [12000, 4500]]), mk([[3000, 4500], [3000, 9000]]),
+                 mk([[9000, 0], [9000, 4500]])]
+        for q in outer + inner:
+            q.layer = "ARC-MURS-INT"
+        n = scanwalls.tag_envelope(outer + inner)
+        self.assertEqual(n, 4)
+        self.assertTrue(all(q.layer == "ARC-MURS-EXT" for q in outer))
+        self.assertTrue(all(q.layer == "ARC-MURS-INT" for q in inner))
+
+    def test_stubs(self):
+        from plan2cad import scanwalls
+        from plan2cad.model import Poly
+        a = Poly(np.array([[0, 0], [300, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        b = Poly(np.array([[0, 0], [3000, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        self.assertEqual(scanwalls.drop_stubs([a, b]), 1)
+        self.assertEqual((a.layer, b.layer), ("ARC-DETAIL", "ARC-MURS-INT"))

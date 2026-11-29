@@ -1,0 +1,152 @@
+"""Nettoyage final d'un plan scanné : murs droits et sans doublons, mobilier regroupé en meubles.
+
+- straighten_merge : un mur presque droit et presque horizontal / vertical devient un segment ; les segments alignés et
+  voisins (les deux bords d'un double trait, des morceaux bout à bout) sont fusionnés en un seul trait.
+- group_furniture : les fragments de mobilier voisins forment UN meuble ; s'il est rectangulaire (table, armoire, bureau),
+  il est redessiné en rectangle fermé ; s'il est rond, en cercle ; un petit groupe (chaise, tabouret) en rectangle.
+"""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .model import Poly
+
+
+def _pca(P):
+    c = P.mean(0)
+    u, s, vt = np.linalg.svd(P - c, full_matrices=False)
+    return c, vt[0], vt[1], np.abs((P - c) @ vt[1]).max()
+
+
+def straighten_merge(polys, layers, max_dev_mm: float, min_len_mm: float = 600.0, ang_tol: float = 6.0,
+                     off_tol_mm: float = 200.0, gap_tol_mm: float = 500.0):
+    """Renvoie (nouvelle liste de polys, nb de murs redressés, nb de doublons fusionnés)."""
+    keep, segs = [], []                       # segs : [layer, horiz, coord, lo, hi, poly]
+    n_fix = 0
+    for p in polys:
+        if p.layer not in layers or len(p.pts) < 2 or p.closed:
+            keep.append(p)
+            continue
+        P = np.asarray(p.pts, float)
+        L = float(np.hypot(*np.diff(P, axis=0).T).sum())
+        if L < min_len_mm:
+            keep.append(p)
+            continue
+        c, d, nrm, dev = _pca(P)
+        ang = np.degrees(np.arctan2(d[1], d[0])) % 180.0
+        off = min(ang % 90.0, 90.0 - ang % 90.0)
+        if dev > max_dev_mm or off > ang_tol:
+            keep.append(p)
+            continue
+        horiz = (ang < 45.0) or (ang > 135.0)
+        if horiz:
+            segs.append([p.layer, True, float(np.median(P[:, 1])), float(P[:, 0].min()), float(P[:, 0].max()), p])
+        else:
+            segs.append([p.layer, False, float(np.median(P[:, 0])), float(P[:, 1].min()), float(P[:, 1].max()), p])
+        n_fix += 1
+    n = len(segs)
+    par = list(range(n))
+
+    def f(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            a, b = segs[i], segs[j]
+            if a[0] == b[0] and a[1] == b[1] and abs(a[2] - b[2]) <= off_tol_mm and a[3] - gap_tol_mm <= b[4] and b[3] - gap_tol_mm <= a[4]:
+                par[f(i)] = f(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(f(i), []).append(i)
+    n_merge = 0
+    for g in groups.values():
+        S = [segs[i] for i in g]
+        w = np.array([s[4] - s[3] for s in S])
+        coord = float((np.array([s[2] for s in S]) * w).sum() / max(w.sum(), 1e-9))
+        lo, hi = min(s[3] for s in S), max(s[4] for s in S)
+        base = S[int(np.argmax(w))][5]
+        pts = np.array([[lo, coord], [hi, coord]] if S[0][1] else [[coord, lo], [coord, hi]], float)
+        base.pts = pts
+        base.width = max(s[5].width for s in S)
+        keep.append(base)
+        n_merge += len(S) - 1
+    return keep, n_fix, n_merge
+
+
+def group_furniture(polys, gap_mm: float = 120.0, small_max_mm: float = 900.0, fit_tol_mm: float = 90.0,
+                    layer: str = "ARC-MOBILIER"):
+    """Regroupe les fragments de mobilier voisins en meubles. Renvoie (nouvelle liste, nb de meubles, nb de fragments absorbés)."""
+    from scipy.spatial import cKDTree
+    mob = [p for p in polys if p.layer == layer and len(p.pts) >= 2]
+    if len(mob) < 2:
+        return polys, 0, 0
+    samples, owner = [], []
+    for i, p in enumerate(mob):
+        P = np.asarray(p.pts, float)
+        pts = [P[:1]]
+        for a, b in zip(P[:-1], P[1:]):
+            m = max(1, int(np.hypot(*(b - a)) / (gap_mm / 2)))
+            t = np.linspace(0, 1, m + 1)[1:]
+            pts.append(a + (b - a) * t[:, None])
+        S = np.vstack(pts)
+        samples.append(S)
+        owner += [i] * len(S)
+    owner = np.array(owner)
+    A = np.vstack(samples)
+    tree = cKDTree(A)
+    par = list(range(len(mob)))
+
+    def f(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    for a_, b_ in tree.query_pairs(gap_mm):
+        if owner[a_] != owner[b_]:
+            par[f(int(owner[a_]))] = f(int(owner[b_]))
+    clusters = {}
+    for i in range(len(mob)):
+        clusters.setdefault(f(i), []).append(i)
+    new, absorbed_ids = [], set()
+    n_meubles = 0
+    for ids in clusters.values():
+        if len(ids) < 2:
+            continue
+        Pall = np.vstack([samples[i] for i in ids])
+        (cx, cy), (w, h), ang = cv2.minAreaRect(Pall.astype(np.float32))
+        long_, short = max(w, h), min(w, h)
+        if long_ > 4500.0 or short < 200.0:
+            continue
+        box = cv2.boxPoints(((cx, cy), (w, h), ang)).astype(float)
+        edges = [(box[k], box[(k + 1) % 4]) for k in range(4)]
+
+        def dist_edge(Q):
+            d = np.full(len(Q), np.inf)
+            for a, b in edges:
+                ab = b - a
+                t = np.clip(((Q - a) @ ab) / max(ab @ ab, 1e-9), 0, 1)
+                d = np.minimum(d, np.hypot(*(Q - (a + t[:, None] * ab)).T))
+            return d
+
+        frac_rect = float((dist_edge(Pall) <= fit_tol_mm).mean())
+        shape = None
+        if frac_rect >= 0.6 or (long_ <= small_max_mm and frac_rect >= 0.25):
+            shape = np.vstack([box, box[:1]])
+        else:
+            c0 = Pall.mean(0)
+            r = float(np.hypot(*(Pall - c0).T).mean())
+            if 200.0 <= r <= 1000.0 and float(np.hypot(*(Pall - c0).T).std()) <= 0.08 * r:
+                t = np.linspace(0, 2 * np.pi, 33)
+                shape = np.c_[c0[0] + r * np.cos(t), c0[1] + r * np.sin(t)]
+        if shape is None:
+            continue
+        new.append(Poly(shape, layer, True, max(mob[i].width for i in ids), mob[ids[0]].disc))
+        absorbed_ids.update(id(mob[i]) for i in ids)
+        n_meubles += 1
+    out = [p for p in polys if id(p) not in absorbed_ids] + new
+    return out, n_meubles, len(absorbed_ids)

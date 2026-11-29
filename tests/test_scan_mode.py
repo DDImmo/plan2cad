@@ -260,3 +260,30 @@ class ArcsDePorteSurMur(unittest.TestCase):
         n = scanwalls.door_arc_polys([on_wall, free], 100.0, segs_mm=[(-3000, 0, 3000, 0)])
         self.assertEqual(n, 1)
         self.assertEqual((on_wall.layer, free.layer), ("ARC-PORTE", "ARC-MOBILIER"))
+
+
+class NettoyageScan(unittest.TestCase):
+    def test_double_line_wall_becomes_one_straight_segment(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        a = Poly(np.array([[0, 0], [2000, 30], [4000, -20], [6000, 10]], float), "ARC-MURS-EXT", False, 0.0, "arc")
+        b = Poly(np.array([[0, 120], [3000, 100], [6200, 130]], float), "ARC-MURS-EXT", False, 0.0, "arc")
+        c = Poly(np.array([[0, 5000], [4000, 5000]], float), "ARC-MURS-EXT", False, 0.0, "arc")
+        out, nfix, nmrg = scanclean.straighten_merge([a, b, c], ("ARC-MURS-EXT",), 400.0)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(nmrg, 1)
+        top = [p for p in out if p.pts[0][1] < 1000][0]
+        self.assertTrue(np.allclose(top.pts[:, 1], top.pts[0, 1]))
+        self.assertGreaterEqual(top.pts[:, 0].max() - top.pts[:, 0].min(), 6000)
+
+    def test_table_fragments_become_one_rectangle(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        mk = lambda pts: Poly(np.array(pts, float), "ARC-MOBILIER", False, 0.0, "arc")
+        frags = [mk([[0, 0], [1600, 0]]), mk([[1640, 0], [1640, 800]]), mk([[1640, 840], [0, 840]]), mk([[0, 800], [0, 40]])]
+        far = mk([[9000, 9000], [9400, 9000]])
+        out, n, ab = scanclean.group_furniture(frags + [far])
+        self.assertEqual((n, ab), (1, 4))
+        closed = [p for p in out if p.closed]
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(len([p for p in out if p.layer == "ARC-MOBILIER"]), 2)    # le meuble + le fragment isolé

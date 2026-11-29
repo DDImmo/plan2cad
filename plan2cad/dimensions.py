@@ -18,7 +18,7 @@ _FT = re.compile(r"^(\d{1,3})\s*['’`´‘]\s*[-–]?\s*(\d{1,2}(?:[.]\d)?)?\s*
 _FT2 = re.compile(r"^(\d{1,3})\s*[-–]\s*(\d{1,2})$")                                  # « 21-0 » (pieds-pouces sans signes)
 _ROOM = re.compile(r"(\d{1,3})\s*[-–'.]\s*(\d{1,2})\s*[x×*=nX]\s*(\d{1,3})\s*[-–'.]\s*(\d{1,2})")
 _ROOM_M = re.compile(r"(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:m)?\s*[x×*X]\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:m)?$")
-_AREA = re.compile(r"(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:m\s*[²2?^'’zZ]|sq\.?\s*m)", re.I)   # l'OCR lit souvent « m² » comme « m? » ou « m^ »
+_AREA = re.compile(r"(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:m\s*[²2?^'’zZ°*!|\]\)]|sq\.?\s*m)", re.I)   # l'OCR lit souvent « m² » comme « m? » ou « m^ »
 _NUM = re.compile(r"^(\d{1,6}(?:[.,]\d{1,3})?)\s*(mm|cm|m)?$", re.I)
 
 
@@ -206,6 +206,8 @@ def room_scale(phrases: list, ink: np.ndarray, mm_px: float, wt: float | None, d
         return None
     # passage de porte : la largeur des portes MESURÉE sur le dessin (mm papier, sans connaître l'échelle) ×1,3 ; sinon 5 mm
     k = int(max(5, 5 * (wt or 20), round((1.3 * door_mm if door_mm else 5.0) / mm_px)))
+    # seuls les LONGS traits droits (≥ 6 mm papier : murs et cloisons) ferment une pièce ; le mobilier et les symboles
+    # (traits courts, arcs) la découpaient et faisaient trouver des surfaces trop petites, donc une échelle trop grande
     # seuls les LONGS traits droits (≥ 6 mm papier : murs et cloisons) ferment une pièce ; le mobilier et les symboles
     # (traits courts, arcs) la découpaient et faisaient trouver des surfaces trop petites, donc une échelle trop grande
     L = max(15, int(round(6.0 / mm_px)))

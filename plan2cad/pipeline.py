@@ -586,7 +586,7 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
             tw = scanwalls.extend_to_neighbours(scanwalls.long_wall_segments(raw_ink, mm_px), 5.0 / mm_px)
             tw = scanwalls.keep_networks(tw, 20000.0 / (mm_px * scale))                # réseau ≥ 20 m : pas de tables isolées
             tw_mm = [(a_ * k, (H - b_) * k, c_ * k, (H - d_) * k) for a_, b_, c_, d_ in tw]
-            nsn = scanwalls.snap_walls(polys, tw_mm, 1.0 * scale)      # 1 mm papier
+            nsn = scanwalls.snap_walls(polys, tw_mm, 1.0 * scale)      # 1 mm papier (plus : diagonales parasites)
             if nsn:
                 st.stats(murs_redresses=nsn)
             sw_mm = [(d_["cx"] * k, (H - d_["cy"]) * k, d_["r_px"] * k) for d_ in swing]
@@ -606,6 +606,18 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 for p in walls:
                     p.layer = "ARC-MURS-EXT" if p.width / scale > thr else "ARC-MURS-INT"
             st.stats(separation_murs=f"seuil {thr:.2f} mm papier" if thr else "aucune (tout en ARC-MURS-INT)")
+            if raw_ink is not None and opts.openings:
+                # scan : la façade se décide sur la GÉOMÉTRIE (contour de l'emprise, coins arrondis compris), pas sur l'épaisseur
+                wbak = [q_ for q_ in polys if q_.layer == "ARC-MURS-EXT"]
+                for q_ in wbak:
+                    q_.layer = "ARC-MURS-INT"
+                n_env = scanwalls.tag_envelope(polys)
+                if n_env < 6:                                  # emprise introuvable : on garde la règle d'épaisseur
+                    for q_ in wbak:
+                        q_.layer = "ARC-MURS-EXT"
+                n_stub = scanwalls.drop_stubs(polys)
+                if n_env or n_stub:
+                    st.stats(facade_geometrique=n_env, fragments_ecartes=n_stub)
         counts = {}
         for p in polys:
             counts[p.layer] = counts.get(p.layer, 0) + 1

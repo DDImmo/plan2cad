@@ -229,3 +229,64 @@ def door_arc_polys(polys, scale: float, layers=("ARC-MURS-INT", "ARC-MOBILIER", 
             p.layer = "ARC-PORTE"
             n += 1
     return n
+
+
+def tag_envelope(polys, tol_mm: float = 450.0, share: float = 0.6, px_mm: float = 100.0):
+    """Façade d'après la GÉOMÉTRIE : emprise du bâtiment (tous les murs, comblés puis vidés de l'extérieur) ; un mur dont
+    au moins `share` des points est à moins de `tol_mm` du contour extérieur est ARC-MURS-EXT, même arrondi (coins en
+    quart de cercle). Remplace la seule règle « tracé le plus épais ». Renvoie le nombre de murs passés en façade."""
+    import cv2
+    import numpy as np
+    W_L = ("ARC-MURS-INT", "ARC-MURS-EXT", "ARC-MURS-TRAME")
+    ws = [p for p in polys if p.layer in W_L and len(p.pts) >= 2]
+    if len(ws) < 6:
+        return 0
+    allp = np.vstack([np.asarray(p.pts, float) for p in ws])
+    lo = allp.min(0) - 2000.0
+    hi = allp.max(0) + 2000.0
+    Wp, Hp = (np.ceil((hi - lo) / px_mm)).astype(int)
+    if Wp * Hp > 25_000_000:
+        return 0
+    img = np.zeros((Hp, Wp), np.uint8)
+    tpx = lambda P: np.round((np.asarray(P, float) - lo) / px_mm).astype(np.int32)
+    for p in ws:
+        cv2.polylines(img, [tpx(p.pts)], bool(p.closed), 255, 3)
+    k = int(round(2400.0 / px_mm)) | 1                 # comble les baies de façade (portes, fenêtres ≤ 2,4 m)
+    img = cv2.morphologyEx(img, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    cs, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cs:
+        return 0
+    foot = np.zeros_like(img)
+    cv2.drawContours(foot, [max(cs, key=cv2.contourArea)], -1, 1, -1)     # emprise = contour EXTÉRIEUR de la plus grande masse
+    e = int(round(tol_mm / px_mm)) * 2 + 1
+    band = (foot > 0) & (cv2.erode(foot, np.ones((e, e), np.uint8)) == 0)
+    n = 0
+    for p in ws:
+        if p.layer == "ARC-MURS-TRAME":
+            continue
+        P = np.asarray(p.pts, float)
+        dense = [P[:1]]
+        for a, b in zip(P[:-1], P[1:]):
+            m = max(1, int(np.hypot(*(b - a)) / px_mm))
+            t = np.linspace(0, 1, m + 1)[1:]
+            dense.append(a + (b - a) * t[:, None])
+        q = tpx(np.vstack(dense))
+        q[:, 0] = np.clip(q[:, 0], 0, Wp - 1)
+        q[:, 1] = np.clip(q[:, 1], 0, Hp - 1)
+        if band[q[:, 1], q[:, 0]].mean() >= share and p.layer != "ARC-MURS-EXT":
+            p.layer = "ARC-MURS-EXT"
+            n += 1
+    return n
+
+
+def drop_stubs(polys, min_len_mm: float = 800.0):
+    """Petits fragments de « mur intérieur » (moins de 0,8 m de tracé cumulé) : bruit du squelette -> ARC-DETAIL."""
+    import numpy as np
+    n = 0
+    for p in polys:
+        if p.layer == "ARC-MURS-INT" and len(p.pts) >= 2:
+            P = np.asarray(p.pts, float)
+            if float(np.hypot(*np.diff(P, axis=0).T).sum()) < min_len_mm:
+                p.layer = "ARC-DETAIL"
+                n += 1
+    return n

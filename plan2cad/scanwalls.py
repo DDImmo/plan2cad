@@ -122,6 +122,16 @@ def snap_walls(polys, segs_mm, tol_mm: float):
     return n
 
 
+def _reversals(P) -> int:
+    """Nombre d'inversions du sens de rotation le long du tracé : 0 pour un arc (il tourne toujours du même côté), ≥ 2 pour un
+    zigzag. Évite de prendre un coin de façade arrondi pour du bruit."""
+    import numpy as np
+    d = np.diff(np.asarray(P, float), axis=0)
+    cr = d[:-1, 0] * d[1:, 1] - d[:-1, 1] * d[1:, 0]
+    sg = np.sign(cr[np.abs(cr) > 1e-6 * max(1.0, np.abs(cr).max())])
+    return int((np.diff(sg) != 0).sum()) if len(sg) > 1 else 0
+
+
 def demote_non_walls(polys, segs_mm, tol_mm: float, swing_mm=(), min_share: float = 0.5):
     """Sépare mobilier et murs sur un scan : un « mur intérieur » qui ne suit pas la trame des longs traits droits (moins de
     `min_share` de sa longueur à moins de `tol_mm` d'un segment) n'est pas un mur. S'il se trouve dans le disque de
@@ -156,7 +166,7 @@ def demote_non_walls(polys, segs_mm, tol_mm: float, swing_mm=(), min_share: floa
         chord = float(np.ptp(P, axis=0).max())
         if share >= min_share:
             # tracé en zigzag collé à un mur (squelette d'un double trait mal résolu) : du bruit, pas un mur
-            if len(P) >= 6 and chord < 3000.0 and seg_len > 1.35 * max(chord, 1.0):
+            if len(P) >= 6 and chord < 3000.0 and seg_len > 1.35 * max(chord, 1.0) and _reversals(P) >= 2:
                 p.layer = "ARC-DETAIL"
                 nm += 1
             continue

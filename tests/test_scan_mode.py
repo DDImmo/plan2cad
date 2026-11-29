@@ -314,3 +314,30 @@ class Doublons(unittest.TestCase):
         txt = open(f).read().split("\n")
         i = txt.index("ARC-MURS-TRAME")
         self.assertIn("-8", [t.strip() for t in txt[i:i + 8]])
+
+
+class FacadeArcsEtDroits(unittest.TestCase):
+    def test_arc_is_not_zigzag(self):
+        from plan2cad import scanwalls
+        from plan2cad.model import Poly
+        t = np.linspace(0, np.pi / 2, 10)
+        arc = Poly(np.c_[2500 * np.cos(t), 2500 * np.sin(t)], "ARC-MURS-INT", False, 0.0, "arc")
+        zig = Poly(np.array([[0, 0], [500, 300], [1000, -300], [1500, 300], [2000, -300], [2500, 0]], float),
+                   "ARC-MURS-INT", False, 0.0, "arc")
+        seg = [(-5000, 0, 5000, 0)]
+        scanwalls.demote_non_walls([arc, zig], seg, 5000.0)       # tous deux « près de la trame » : seul le zigzag est du bruit
+        self.assertEqual(arc.layer, "ARC-MURS-INT")
+        self.assertEqual(zig.layer, "ARC-DETAIL")
+
+    def test_split_runs_separates_wall_and_corner_arc(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        run = np.c_[np.linspace(0, 8000, 9), 20 * np.sin(np.arange(9))]                 # mur horizontal irrégulier
+        t = np.linspace(0, np.pi / 2, 8)
+        arc = np.c_[8000 + 2000 * np.sin(t), -2000 + 2000 * np.cos(t)]                  # puis un coin arrondi
+        p = Poly(np.vstack([run, arc[1:]]), "ARC-MURS-EXT", False, 0.0, "arc")
+        out, n = scanclean.split_runs([p], ("ARC-MURS-EXT",), 250.0)
+        self.assertEqual(n, 1)
+        self.assertGreaterEqual(len(out), 2)
+        longest = max(out, key=lambda q: np.ptp(q.pts[:, 0]))
+        self.assertGreaterEqual(np.ptp(longest.pts[:, 0]), 7500)

@@ -688,6 +688,7 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 st.stats(tremblements_lisses=n_dp)
             if raw_ink is not None:
                 # murs droits et sans doublons, mobilier regroupé en meubles (voir scanclean.py)
+                polys, n_spl = scanclean.split_runs(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 1.0 * scale)
                 polys, n_fix, n_mrg = scanclean.straighten_merge(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 2.0 * scale)
                 polys, n_meub, n_abs = scanclean.group_furniture(polys)
                 polys, n_dup = scanclean.dedupe_polys(polys)

@@ -208,3 +208,19 @@ class TrameRedressee(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertEqual(len(p.pts), 2)
         self.assertTrue(np.allclose(p.pts[:, 1], 0))
+
+
+class ScanSeparation(unittest.TestCase):
+    def test_networks_and_door_arcs(self):
+        from plan2cad import scanwalls
+        from plan2cad.model import Poly
+        big = [(0, 0, 5000, 0), (5000, 0, 5000, 4000), (5000, 4000, 0, 4000), (0, 4000, 0, 0)]
+        table = [(100, 100, 220, 100), (220, 100, 220, 160)]
+        kept = scanwalls.keep_networks(big + table + [(9000, 9000, 9300, 9000)], 1500.0, tol_px=8.0)
+        self.assertEqual(len(kept), 4)                                   # la table et le trait isolé sont écartés
+        t = np.linspace(0, np.pi / 2, 12)                                 # arc de battant : r = 800, 90°
+        arc = Poly(np.c_[800 * np.cos(t), 800 * np.sin(t)], "ARC-MURS-INT", False, 0.0, "arc")
+        wall = Poly(np.array([[0, 0], [3000, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        self.assertEqual(scanwalls.door_arc_polys([arc, wall], 100.0), 1)
+        self.assertEqual(arc.layer, "ARC-PORTE")
+        self.assertEqual(wall.layer, "ARC-MURS-INT")

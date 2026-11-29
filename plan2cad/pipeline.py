@@ -584,10 +584,16 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
             polys.append(Poly(np.stack([q[:, 0] * k, (H - q[:, 1]) * k], axis=1), opn.STAIR_LAYER, True, 0.0, "arc"))
         if lot == "arc" and raw_ink is not None and opts.openings:
             tw = scanwalls.extend_to_neighbours(scanwalls.long_wall_segments(raw_ink, mm_px), 5.0 / mm_px)
+            tw = scanwalls.keep_networks(tw, 20000.0 / (mm_px * scale))                # réseau ≥ 20 m : pas de tables isolées
             tw_mm = [(a_ * k, (H - b_) * k, c_ * k, (H - d_) * k) for a_, b_, c_, d_ in tw]
             nsn = scanwalls.snap_walls(polys, tw_mm, 1.0 * scale)      # 1 mm papier
             if nsn:
                 st.stats(murs_redresses=nsn)
+            sw_mm = [(d_["cx"] * k, (H - d_["cy"]) * k, d_["r_px"] * k) for d_ in swing]
+            n_mob, n_arc = scanwalls.demote_non_walls(polys, tw_mm, 2.5 * scale, sw_mm, min_share=0.25)
+            n_arc += scanwalls.door_arc_polys(polys, scale)
+            if n_mob or n_arc:
+                st.stats(mobilier_hors_murs=n_mob, arcs_de_porte=n_arc)
             for x0_, y0_, x1_, y1_ in tw:
                 polys.append(Poly(np.array([[x0_ * k, (H - y0_) * k], [x1_ * k, (H - y1_) * k]]), scanwalls.LAYER, False, 0.0, "arc"))
             if tw:
@@ -637,8 +643,25 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
             if 0.12 <= abs(theta) <= 20.0:
                 polys, texts = rg.rotate(polys, texts, theta)
                 st.stats(redressement_deg=round(-theta, 2), part_des_murs_dans_les_axes=f"{share:.0%}")
-            polys, rst = rg.regularize(polys, scale)
-            polys, ost = rg.regularize_oblique(polys, scale)
+            lay_all = tuple(sorted({q.layer for q in polys if q.layer.startswith("ARC-") and q.layer != scanwalls.LAYER}))
+            polys, rst = rg.regularize(polys, scale, layers=lay_all)                  # mobilier, arcs, escaliers aussi
+            polys, ost = rg.regularize_oblique(polys, scale, layers=lay_all)
+            # tremblement fin du scan : simplification (Douglas-Peucker, 0,5 mm papier) des tracés qui ne sont pas des arcs
+            from .fit import has_arc
+            n_dp = 0
+            for q in polys:
+                if q.layer in lay_all and q.layer != "ARC-PORTE" and len(q.pts) >= 4:
+                    try:
+                        if has_arc(np.asarray(q.pts, float), q.closed):
+                            continue
+                    except Exception:
+                        continue
+                    ap = cv2.approxPolyDP(np.asarray(q.pts, np.float32).reshape(-1, 1, 2), 0.5 * scale, q.closed).reshape(-1, 2)
+                    if 2 <= len(ap) < len(q.pts):
+                        q.pts = ap.astype(float)
+                        n_dp += 1
+            if n_dp:
+                st.stats(tremblements_lisses=n_dp)
             st.stats(obliques=f"{ost['obliques_droites']} droites, {ost['arcs_nets']} arcs nets, "
                               f"{ost['obliques_alignees']} angles alignés")
             wl2 = [q for q in polys if q.layer in ("ARC-MURS-INT", "ARC-MURS-EXT")]

@@ -120,3 +120,112 @@ def snap_walls(polys, segs_mm, tol_mm: float):
             p.pts = newp
             n += 1
     return n
+
+
+def demote_non_walls(polys, segs_mm, tol_mm: float, swing_mm=(), min_share: float = 0.5):
+    """Sépare mobilier et murs sur un scan : un « mur intérieur » qui ne suit pas la trame des longs traits droits (moins de
+    `min_share` de sa longueur à moins de `tol_mm` d'un segment) n'est pas un mur. S'il se trouve dans le disque de
+    balayage d'une porte détectée (cx, cy, r en mm) c'est un arc de battant -> ARC-PORTE, sinon ARC-MOBILIER.
+    Les murs extérieurs ne sont pas touchés (façades arrondies). Renvoie (nb mobilier, nb arcs de porte)."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    S = np.asarray(segs_mm, float)
+    if not len(S):
+        return 0, 0
+    pts = []
+    for x0, y0, x1, y1 in S:
+        n = max(2, int(np.hypot(x1 - x0, y1 - y0) / (tol_mm / 2.0)))
+        t = np.linspace(0, 1, n + 1)
+        pts.append(np.stack([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t], axis=1))
+    tree = cKDTree(np.vstack(pts))
+    nm = nd = 0
+    for p in polys:
+        if p.layer != "ARC-MURS-INT" or len(p.pts) < 2:
+            continue
+        P = np.asarray(p.pts, float)
+        dense = []
+        for a, b in zip(P[:-1], P[1:]):
+            L = float(np.hypot(*(b - a)))
+            n = max(1, int(L / (tol_mm / 2.0)))
+            t = np.linspace(0, 1, n + 1)[:-1]
+            dense.append(np.stack([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], axis=1))
+        dense.append(P[-1:])
+        D = np.vstack(dense)
+        share = float((tree.query(D)[0] <= tol_mm).mean())
+        seg_len = float(np.hypot(*np.diff(P, axis=0).T).sum())
+        chord = float(np.ptp(P, axis=0).max())
+        if share >= min_share:
+            # tracé en zigzag collé à un mur (squelette d'un double trait mal résolu) : du bruit, pas un mur
+            if len(P) >= 6 and chord < 3000.0 and seg_len > 1.35 * max(chord, 1.0):
+                p.layer = "ARC-DETAIL"
+                nm += 1
+            continue
+        in_door = False
+        for cx, cy, r in swing_mm:
+            if (np.hypot(D[:, 0] - cx, D[:, 1] - cy) <= 1.2 * r).mean() >= 0.7:
+                in_door = True
+                break
+        if in_door:
+            p.layer = "ARC-PORTE"
+            nd += 1
+        else:
+            p.layer = "ARC-MOBILIER"
+            nm += 1
+    return nm, nd
+
+
+def keep_networks(segs, min_len_px: float, tol_px: float = 8.0):
+    """Ne garde que les blocs de segments connectés dont la longueur totale ≥ min_len_px : les murs forment un réseau, une
+    table ou une armoire (quelques traits isolés) non."""
+    n = len(segs)
+    par = list(range(n))
+
+    def f(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    for i in range(n):
+        a = segs[i]
+        for j in range(i + 1, n):
+            b = segs[j]
+            if (min(a[0], a[2]) - tol_px <= max(b[0], b[2]) and min(b[0], b[2]) - tol_px <= max(a[0], a[2])
+                    and min(a[1], a[3]) - tol_px <= max(b[1], b[3]) and min(b[1], b[3]) - tol_px <= max(a[1], a[3])):
+                par[f(i)] = f(j)
+    tot = {}
+    for i, s in enumerate(segs):
+        tot[f(i)] = tot.get(f(i), 0.0) + abs(s[2] - s[0]) + abs(s[3] - s[1])
+    return [s for i, s in enumerate(segs) if tot[f(i)] >= min_len_px]
+
+
+def door_arc_polys(polys, scale: float, layers=("ARC-MURS-INT", "ARC-MOBILIER", "ARC-DETAIL")):
+    """Passe en ARC-PORTE les tracés qui sont un arc de cercle de battant : rayon 0,5 à 1,3 m, ouverture ≤ 110°, ajustement
+    serré (rms ≤ 6 % du rayon). Les tables rondes (360°) et les petits arcs de mobilier ne passent pas."""
+    import numpy as np
+    n = 0
+    for p in polys:
+        if p.layer not in layers or len(p.pts) < 4:
+            continue
+        P = np.asarray(p.pts, float)
+        if np.ptp(P, axis=0).max() < 400:
+            continue
+        A = np.c_[2 * P, np.ones(len(P))]
+        b = (P ** 2).sum(1)
+        try:
+            sol = np.linalg.lstsq(A, b, rcond=None)[0]
+        except np.linalg.LinAlgError:
+            continue
+        c = sol[:2]
+        r = float(np.sqrt(max(sol[2] + c @ c, 0.0)))
+        if not (500.0 <= r <= 1300.0):
+            continue
+        res = np.hypot(*(P - c).T) - r
+        if float(np.sqrt((res ** 2).mean())) > 0.06 * r:
+            continue
+        ang = np.unwrap(np.arctan2(P[:, 1] - c[1], P[:, 0] - c[0]))
+        span = abs(float(np.degrees(ang[-1] - ang[0])))
+        if 40.0 <= span <= 110.0 and abs(np.degrees(np.diff(ang))).max() < 60:
+            p.layer = "ARC-PORTE"
+            n += 1
+    return n

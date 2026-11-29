@@ -21,6 +21,7 @@ ORDER = ["ARC-MOBILIER", "ARC-DETAIL", "ARC-COULEUR-ROUGE", "ARC-COULEUR-MAGENTA
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dxf"); ap.add_argument("out"); ap.add_argument("--width", type=int, default=1400)
+    ap.add_argument("--sans", nargs="*", default=[], help="calques à ne pas dessiner dans rendu_sans.png (ex. ARC-MOBILIER ARC-DETAIL)")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     ents, _, _ = read_dxf(a.dxf)
@@ -43,6 +44,8 @@ def main():
     layers = [L for L in ORDER if L in by] + [L for L in by if L not in ORDER and L in CHARTER]
     from plan2cad.dxf import HIDDEN_LAYERS
     cv2.imwrite(str(out / "rendu_complet.png"), draw([L for L in layers if L not in HIDDEN_LAYERS], a.width))     # calques éteints non dessinés
+    if a.sans:
+        cv2.imwrite(str(out / "rendu_sans.png"), draw([L for L in layers if L not in HIDDEN_LAYERS and L not in a.sans], a.width))
     panels = []
     for L in layers:
         im = draw([L], 700)

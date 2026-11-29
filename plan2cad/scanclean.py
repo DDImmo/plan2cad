@@ -19,6 +19,55 @@ def _pca(P):
     return c, vt[0], vt[1], np.abs((P - c) @ vt[1]).max()
 
 
+def split_runs(polys, layers, band_mm: float, min_len_mm: float = 1500.0):
+    """Sépare les parties DROITES (horizontales / verticales) d'un tracé qui les mêle à des arcs ou à des bouts irréguliers :
+    un mur droit qui se prolonge dans un coin arrondi redevient un mur droit + un arc. Une partie droite = suite de points
+    qui tient dans une bande de ± `band_mm` et s'étend sur au moins `min_len_mm`. Renvoie (nouvelle liste, nb de tracés scindés)."""
+    out, n_split = [], 0
+    for p in polys:
+        if p.layer not in layers or len(p.pts) < 4 or p.closed:
+            out.append(p)
+            continue
+        P = np.asarray(p.pts, float)
+        n = len(P)
+        pieces, chain, i = [], [0], 0
+        found = False
+        while i < n - 1:
+            best = None
+            for ax in (1, 0):                      # ax=1 : bande en y (mur horizontal) ; ax=0 : bande en x (vertical)
+                j = i + 1
+                lo = hi = P[i, ax]
+                while j < n:
+                    lo2, hi2 = min(lo, P[j, ax]), max(hi, P[j, ax])
+                    if hi2 - lo2 > 2 * band_mm:
+                        break
+                    lo, hi = lo2, hi2
+                    j += 1
+                j -= 1
+                ext = abs(P[j, 1 - ax] - P[i, 1 - ax]) if j > i else 0.0
+                if j > i and ext >= min_len_mm and (best is None or ext > best[0]):
+                    best = (ext, j)
+            if best is None:
+                i += 1
+                chain.append(i)
+                continue
+            j = best[1]
+            if len(chain) >= 2:
+                pieces.append(("chain", P[chain]))
+            pieces.append(("run", P[i:j + 1]))
+            found = True
+            chain, i = [j], j
+        if len(chain) >= 2:
+            pieces.append(("chain", P[chain]))
+        if not found:
+            out.append(p)
+            continue
+        n_split += 1
+        for kind, pts in pieces:
+            out.append(Poly(pts, p.layer, False, p.width, p.disc))
+    return out, n_split
+
+
 def straighten_merge(polys, layers, max_dev_mm: float, min_len_mm: float = 600.0, ang_tol: float = 6.0,
                      off_tol_mm: float = 200.0, gap_tol_mm: float = 500.0):
     """Renvoie (nouvelle liste de polys, nb de murs redressés, nb de doublons fusionnés)."""

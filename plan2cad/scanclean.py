@@ -695,3 +695,59 @@ def drop_irregular(polys, layers=("ARC-MOBILIER",), straight_tol_mm: float = 60.
                 continue
         p.layer = "ARC-DETAIL"; n += 1
     return n
+
+
+def join_chains(polys, layers, tol_mm: float = 80.0, max_turn_deg: float = 50.0):
+    """Recolle bout à bout les tracés ouverts d'un même calque dont les extrémités coïncident (à `tol_mm`) et dont la jonction est
+    douce (virage ≤ `max_turn_deg`) : un coin arrondi découpé en plusieurs morceaux redevient une seule chaîne, sur laquelle on
+    peut ajuster un arc. Au moins un des deux morceaux doit avoir ≥ 3 sommets (deux murs droits ne sont jamais recollés).
+    Renvoie (liste, nb de jonctions)."""
+    def turn(a, b, c):
+        u, v = b - a, c - b
+        nu, nv = np.hypot(*u), np.hypot(*v)
+        if nu < 1e-6 or nv < 1e-6:
+            return 0.0
+        return abs(np.degrees(np.arctan2(u[0] * v[1] - u[1] * v[0], u @ v)))
+
+    items = [(p, np.asarray(p.pts, float)) for p in polys]
+    cand = [k for k, (p, P) in enumerate(items) if p.layer in layers and not p.closed and len(P) >= 2]
+    used, n_join, newp = set(), 0, {}
+    chains = {k: items[k][1] for k in cand}
+    ends_changed = True
+    while ends_changed:
+        ends_changed = False
+        keys = [k for k in chains if k not in used]
+        for ka in keys:
+            if ka in used:
+                continue
+            A = chains[ka]
+            for kb in keys:
+                if kb == ka or kb in used:
+                    continue
+                B = chains[kb]
+                if len(A) < 3 and len(B) < 3:
+                    continue
+                if items[ka][0].layer != items[kb][0].layer:
+                    continue
+                for ra, rb in ((False, False), (False, True), (True, False), (True, True)):
+                    a = A[::-1] if ra else A
+                    b = B[::-1] if rb else B
+                    if np.hypot(*(a[-1] - b[0])) <= tol_mm and len(a) >= 2 and len(b) >= 2 and turn(a[-2], a[-1], b[1]) <= max_turn_deg:
+                        chains[ka] = np.vstack([a, b[1:]])
+                        used.add(kb)
+                        n_join += 1
+                        ends_changed = True
+                        break
+                if ends_changed:
+                    break
+            if ends_changed:
+                break
+    out = []
+    for k, (p, P) in enumerate(items):
+        if k in used:
+            continue
+        if k in chains and len(chains[k]) != len(P):
+            out.append(Poly(chains[k], p.layer, False, p.width, p.disc))
+        else:
+            out.append(p)
+    return out, n_join

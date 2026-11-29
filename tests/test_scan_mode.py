@@ -561,3 +561,30 @@ class IndicateurAuto(unittest.TestCase):
         flagged = [r for r in rooms2 if r.get("modification_auto")]
         self.assertEqual(len(flagged), 1)
         self.assertIn("découpée", flagged[0]["modification_auto"])
+
+
+class ChainesDeFacade(unittest.TestCase):
+    def test_pieces_of_a_rounded_corner_are_joined_and_fitted(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        t = np.linspace(0, np.pi / 2, 9)
+        arc = np.c_[3000 * np.cos(t), 3000 * np.sin(t)]
+        a = Poly(arc[:4], "ARC-MURS-EXT", False, 0.0, "arc")
+        b = Poly(arc[3:7], "ARC-MURS-EXT", False, 0.0, "arc")
+        c = Poly(arc[6:], "ARC-MURS-EXT", False, 0.0, "arc")
+        out, n = scanclean.join_chains([a, b, c], ("ARC-MURS-EXT",))
+        self.assertEqual((n, len(out)), (2, 1))
+        out2, k = scanclean.fit_arcs(out, ("ARC-MURS-EXT",), 100.0)
+        self.assertEqual(k, 1)
+
+    def test_straight_walls_and_sharp_corners_are_not_joined(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        w1 = Poly(np.array([[0, 0], [5000, 0.0]]), "ARC-MURS-EXT", False, 0.0, "arc")
+        w2 = Poly(np.array([[5000, 0], [10000, 0.0]]), "ARC-MURS-EXT", False, 0.0, "arc")
+        _, n = scanclean.join_chains([w1, w2], ("ARC-MURS-EXT",))
+        self.assertEqual(n, 0)
+        l1 = Poly(np.array([[0, 0], [3000, 0], [3000, 10.0]]), "ARC-MURS-EXT", False, 0.0, "arc")
+        l2 = Poly(np.array([[3000, 10], [0, 3000], [0, 6000.0]]), "ARC-MURS-EXT", False, 0.0, "arc")
+        _, n2 = scanclean.join_chains([l1, l2], ("ARC-MURS-EXT",), max_turn_deg=30.0)
+        self.assertEqual(n2, 0)

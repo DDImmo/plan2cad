@@ -127,7 +127,7 @@ def straighten_merge(polys, layers, max_dev_mm: float, min_len_mm: float = 600.0
 
 
 def group_furniture(polys, gap_mm: float = 120.0, small_max_mm: float = 900.0, fit_tol_mm: float = 90.0,
-                    layer: str = "ARC-MOBILIER"):
+                    layer: str = "ARC-MOBILIER", hull_fill: bool = False):
     """Regroupe les fragments de mobilier voisins en meubles. Renvoie (nouvelle liste, nb de meubles, nb de fragments absorbés)."""
     from scipy.spatial import cKDTree
     mob = [p for p in polys if p.layer == layer and len(p.pts) >= 2]
@@ -186,6 +186,9 @@ def group_furniture(polys, gap_mm: float = 120.0, small_max_mm: float = 900.0, f
         shape = None
         if frac_rect >= 0.5 or (long_ <= small_max_mm and frac_rect >= 0.25):
             shape = np.vstack([box, box[:1]])
+        elif (hull_fill and len(ids) >= 3 and 500.0 <= long_ <= 2800.0 and short >= 350.0
+              and cv2.contourArea(cv2.convexHull(Pall.astype(np.float32))) >= 0.8 * w * h):
+            shape = np.vstack([box, box[:1]])                          # amas dense de traits dont l'enveloppe est un rectangle
         else:
             c0 = Pall.mean(0)
             r = float(np.hypot(*(Pall - c0).T).mean())
@@ -597,3 +600,64 @@ def split_square_chairs(polys, layer: str = "ARC-MOBILIER", circle_layer: str = 
             out.append(Poly(C, circle_layer, True, p.width, p.disc))
             n += 1
     return out, n
+
+
+def drop_specks(polys, layers=("ARC-MOBILIER",), max_ext_mm: float = 900.0, max_len_mm: float = 1500.0, iso_mm: float = 150.0,
+                tiny_mm: float = 350.0):
+    """Écarte les petits traits sans sens : un tracé ouvert d'un calque de `layers`, long de moins de `tiny_mm`, ou court
+    (étendue ≤ `max_ext_mm`, longueur ≤ `max_len_mm`) et isolé (aucun autre tracé à moins de `iso_mm`), passe en ARC-DETAIL.
+    Renvoie le nombre de traits écartés."""
+    from scipy.spatial import cKDTree
+    S, own = [], []
+    for k, p in enumerate(polys):
+        if p.layer in ("ARC-TEXTE", "Z-TEXTE-NON-LU", "ARC-DETAIL"):
+            continue
+        P = np.asarray(p.pts, float)
+        for a, b in zip(P[:-1], P[1:]):
+            n = max(1, int(np.hypot(*(b - a)) / 100.0))
+            q = a + (b - a) * np.linspace(0, 1, n + 1)[:, None]
+            S.append(q); own += [k] * len(q)
+    if not S:
+        return 0
+    A, own = np.vstack(S), np.array(own)
+    tree = cKDTree(A)
+    n = 0
+    for k, p in enumerate(polys):
+        if p.layer not in layers or p.closed:
+            continue
+        P = np.asarray(p.pts, float)
+        L = float(np.hypot(*(P[1:] - P[:-1]).T).sum())
+        if L < tiny_mm:
+            p.layer = "ARC-DETAIL"; n += 1; continue
+        if L <= max_len_mm and np.ptp(P, 0).max() <= max_ext_mm:
+            near = set()
+            for q in P:
+                for i in tree.query_ball_point(q, iso_mm):
+                    if own[i] != k:
+                        near.add(int(own[i]))
+            if not near:
+                p.layer = "ARC-DETAIL"; n += 1
+    return n
+
+
+def drop_odd_door_strokes(polys):
+    """Un tracé ARC-PORTE de ≥ 3 sommets qui n'est pas un arc de battant (pas de cercle de 0,4 à 1,4 m de rayon, écart > 12 %
+    du rayon) est un trait parasite : → ARC-DETAIL. Les segments d'ouverture à 2 sommets ne sont jamais touchés."""
+    n = 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer != "ARC-PORTE" or len(P) < 3 or p.closed:
+            continue
+        ok = False
+        for i in range(len(P) - 2):                      # un sous-arc de ≥ 3 sommets (l'arc, hors vantail) suffit à garder le tracé
+            for j in range(i + 2, len(P)):
+                c = _fit_circle(P[i:j + 1])
+                if c is None or c[3] > 0.12 * c[2] or not (400.0 <= c[2] <= 1400.0):
+                    break
+                if float(np.hypot(*(P[j] - P[i]))) >= 0.45 * np.ptp(P, 0).max():
+                    ok = True
+            if ok:
+                break
+        if not ok:
+            p.layer = "ARC-DETAIL"; n += 1
+    return n

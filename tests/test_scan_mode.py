@@ -447,3 +447,20 @@ class SiegesCarres(unittest.TestCase):
         ch = [q for q in out if q.layer == "_SIEGE"]
         self.assertEqual(len(ch), 1)
         self.assertTrue(ch[0].closed)
+
+
+class PetitsTraits(unittest.TestCase):
+    def test_specks_and_odd_door_strokes(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        wall = Poly(np.array([[0, 0], [8000, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        speck = Poly(np.array([[4000, 4000], [4250, 4100], [4400, 4000]], float), "ARC-MOBILIER", False, 0.0, "arc")
+        touching = Poly(np.array([[1000, 100], [1500, 400], [1900, 300]], float), "ARC-MOBILIER", False, 0.0, "arc")
+        t = np.linspace(0, np.pi / 2, 8)
+        door = Poly(np.c_[900 * np.cos(t), 900 * np.sin(t)], "ARC-PORTE", False, 0.0, "arc")
+        odd = Poly(np.array([[0, 3000], [500, 3300], [200, 3600], [800, 3900]], float), "ARC-PORTE", False, 0.0, "arc")
+        opening = Poly(np.array([[0, 0], [900, 0]], float), "ARC-PORTE", False, 0.0, "arc")
+        n = scanclean.drop_specks([wall, speck, touching])
+        d = scanclean.drop_odd_door_strokes([door, odd, opening])
+        self.assertEqual((speck.layer, touching.layer), ("ARC-DETAIL", "ARC-MOBILIER"))
+        self.assertEqual((door.layer, odd.layer, opening.layer), ("ARC-PORTE", "ARC-DETAIL", "ARC-PORTE"))

@@ -690,13 +690,17 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 # murs droits et sans doublons, mobilier regroupé en meubles (voir scanclean.py)
                 polys, n_spl = scanclean.split_runs(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 1.0 * scale)
                 polys, n_fix, n_mrg = scanclean.straighten_merge(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 2.0 * scale)
-                polys, n_meub, n_abs = scanclean.group_furniture(polys)
+                polys, n_siege = scanclean.split_chairs(polys, circle_layer="_SIEGE")   # sièges ronds mis de côté…
+                polys, n_meub, n_abs = scanclean.group_furniture(polys)                  # …pour regrouper la table seule
+                for _p in polys:
+                    if _p.layer == "_SIEGE":
+                        _p.layer = "ARC-MOBILIER"
                 polys, n_dup = scanclean.dedupe_polys(polys)
                 polys, n_arcs = scanclean.fit_arcs(polys, ("ARC-MURS-EXT",), 1.0 * scale)
                 polys, n_par = scanclean.merge_parallel(polys, ("ARC-MURS-INT",), max_gap_mm=380.0)
                 n_fd, n_tid = scanclean.tidy_furniture(polys, scale)
-                if n_arcs or n_par or n_tid:
-                    st.stats(arcs_ajustes=n_arcs, doubles_paralleles=n_par, mobilier_redresse=n_tid, mobilier_ecarte=n_fd)
+                if n_arcs or n_par or n_tid or n_siege:
+                    st.stats(sieges_ronds=n_siege, arcs_ajustes=n_arcs, doubles_paralleles=n_par, mobilier_redresse=n_tid, mobilier_ecarte=n_fd)
                 st.stats(doublons_supprimes=n_dup, murs_droits=n_fix, doublons_fusionnes=n_mrg, meubles_regroupes=n_meub, fragments_absorbes=n_abs)
             st.stats(obliques=f"{ost['obliques_droites']} droites, {ost['arcs_nets']} arcs nets, "
                               f"{ost['obliques_alignees']} angles alignés")

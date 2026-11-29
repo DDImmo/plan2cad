@@ -388,3 +388,17 @@ class MobilierPropre(unittest.TestCase):
         self.assertEqual(tilted.layer, "ARC-MOBILIER")
         self.assertAlmostEqual(tilted.pts[0][1], tilted.pts[1][1])
         self.assertAlmostEqual(tilted.pts[1][0], tilted.pts[2][0])
+
+
+class SiegesRonds(unittest.TestCase):
+    def test_split_chairs_makes_circle_and_keeps_table(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        table = np.array([[0, 0], [3000, 0], [3000, 1000]], float)
+        t = np.linspace(0, 2 * np.pi * 0.95, 14)
+        chair = np.c_[3000 + 300 * np.cos(t), 1000 + 300 * np.sin(t) + 300]
+        p = Poly(np.vstack([table, chair]), "ARC-MOBILIER", False, 0.0, "arc")
+        out, n = scanclean.split_chairs([p], circle_layer="_SIEGE")
+        self.assertEqual(n, 1)
+        self.assertEqual([q.layer for q in out].count("_SIEGE"), 1)
+        self.assertTrue(any(q.layer == "ARC-MOBILIER" and np.ptp(q.pts[:, 0]) >= 2900 for q in out))

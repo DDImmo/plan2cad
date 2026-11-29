@@ -543,3 +543,21 @@ class FusionAuto(unittest.TestCase):
         rooms, info = metres.compute_rooms(self._ents(), [dict(s="24 m²", pos=(3000, 2000), height=200, angle=0.0)], px_mm=20.0)
         self.assertEqual(info["fusions_auto"], 0)
         self.assertEqual(len(rooms), 2)
+
+
+class IndicateurAuto(unittest.TestCase):
+    def test_modified_rooms_are_flagged(self):
+        from plan2cad import metres
+        box = np.array([[0, 0], [8000, 0], [8000, 4000], [0, 4000], [0, 0.0]])
+        ents = [dict(type="poly", layer="ARC-MURS-EXT", pts=box, closed=False),
+                dict(type="poly", layer="ARC-MURS-INT", pts=np.array([[6000, 0], [6000, 4000.0]]), closed=False)]
+        rooms, _ = metres.compute_rooms(ents, [dict(s="34 m²", pos=(3000, 2000), height=200, angle=0.0)], px_mm=20.0)
+        self.assertIn("fusion", rooms[0]["modification_auto"])
+        self.assertEqual(metres.summarize(rooms)["modifiees_auto"], 1)
+        ents2 = [ents[0], dict(type="poly", layer="ARC-MOBILIER", pts=np.array([[0, 2000], [8000, 2000.0]]), closed=False)]
+        rooms2, _ = metres.compute_rooms([dict(type="poly", layer="ARC-MURS-EXT", pts=np.array([[0, 0], [8000, 0], [8000, 6000], [0, 6000], [0, 0.0]]), closed=False),
+                                          dict(type="poly", layer="ARC-MOBILIER", pts=np.array([[300, 3000], [7700, 3000.0]]), closed=False)],
+                                         [dict(s="24 m²", pos=(4000, 1500), height=200, angle=0.0)], px_mm=20.0)
+        flagged = [r for r in rooms2 if r.get("modification_auto")]
+        self.assertEqual(len(flagged), 1)
+        self.assertIn("découpée", flagged[0]["modification_auto"])

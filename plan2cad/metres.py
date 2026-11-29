@@ -86,6 +86,7 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
     # cloison, chaque trait droit H/V de ces calques prolongé jusqu'aux murs ; on garde celui qui rapproche le plus la pièce de sa
     # surface écrite, seulement si l'écart tombe sous 30 %.
     n_cuts = 0
+    cut_txt = []
     if areas_txt:
         cands = []
         for e in ents:
@@ -109,6 +110,7 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
                 if not (0 <= xi < W and 0 <= yi < H) or sealed[yi, xi] != 0:
                     return q
             return q
+        cut_txt = []
         done_lbl = set()
         for _it in range(3):
             changed = False
@@ -147,6 +149,7 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
                         best = (err, e0, e1)
                 if best is not None and best[0] <= 0.30:
                     extra.append((best[1], best[2]))
+                    cut_txt.append(np.asarray(tp, float))
                     changed = True
                     done_lbl.add(i)
                     cv2.line(sealed, (int(round(best[1][0])), int(round(best[1][1]))), (int(round(best[2][0])), int(round(best[2][1]))), 255, 3)
@@ -247,6 +250,7 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
                         best = (e2, sub)
             if best is None:
                 continue
+            rm["auto"] = "fusionnée avec %d zone(s) voisine(s) sans libellé" % len(best[1])
             for i in best[1]:
                 rm["area"] += by_label[i]["area"]
                 rm["mask"] = cv2.bitwise_or(rm["mask"], by_label[i]["mask"])
@@ -291,6 +295,9 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
                   libelle=" / ".join(t["s"].strip() for t in words)[:90], surface_lue_m2=None, ecart_pct=None,
                   centre_mm=[round(float(rm["poly"][:, 0].mean())), round(float(rm["poly"][:, 1].mean()))],
                   contour_mm=np.round(rm["poly"]).astype(int).tolist())
+        auto_ = rm.get("auto") or ("découpée automatiquement d'après la surface écrite" if any(inside(p_) for p_ in cut_txt) else None)
+        if auto_:
+            r_["modification_auto"] = auto_
         if len(stated) == 1:
             r_["surface_lue_m2"] = stated[0]
             r_["ecart_pct"] = round(100.0 * (rm["area"] - stated[0]) / stated[0], 1)
@@ -306,7 +313,8 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
 def summarize(rooms):
     ok = [r for r in rooms if isinstance(r["surface_lue_m2"], float)]
     s = dict(pieces=len(rooms), surface_totale_m2=round(sum(r["surface_m2"] for r in rooms), 1),
-             portes=sum(r["portes"] for r in rooms), fenetres=sum(r["fenetres"] for r in rooms), controlees=len(ok))
+             portes=sum(r["portes"] for r in rooms), fenetres=sum(r["fenetres"] for r in rooms), controlees=len(ok),
+             modifiees_auto=sum(1 for r in rooms if r.get("modification_auto")))
     if ok:
         e = np.array([abs(r["ecart_pct"]) for r in ok])
         s.update(ecart_moyen_pct=round(float(e.mean()), 1), ecart_median_pct=round(float(np.median(e)), 1),
@@ -335,11 +343,11 @@ def write_outputs(rooms, info, outdir, stem, layer_colors=None):
     p = out / f"{stem}_metres.csv"
     with open(p, "w", newline="", encoding="utf-8-sig") as fh:
         wr = csv.writer(fh, delimiter=";")
-        wr.writerow(["id", "libelle", "surface_m2", "perimetre_m", "portes", "fenetres", "surface_lue_m2", "ecart_pct"])
+        wr.writerow(["id", "libelle", "surface_m2", "perimetre_m", "portes", "fenetres", "surface_lue_m2", "ecart_pct", "modification_auto"])
         for r in rooms:
             wr.writerow([r["id"], r["libelle"], str(r["surface_m2"]).replace(".", ","), str(r["perimetre_m"]).replace(".", ","),
                          r["portes"], r["fenetres"], "" if r["surface_lue_m2"] is None else str(r["surface_lue_m2"]).replace(".", ","),
-                         "" if r["ecart_pct"] is None else str(r["ecart_pct"]).replace(".", ",")])
+                         "" if r["ecart_pct"] is None else str(r["ecart_pct"]).replace(".", ","), r.get("modification_auto", "")])
     paths["csv"] = str(p)
     from .dxf import write_dxf
     ents = []
@@ -374,12 +382,15 @@ def render_png(rooms, ents, path, px_mm=40.0):
             cv2.polylines(im, [q], e["closed"], (60, 60, 60), 1, cv2.LINE_AA)
     for r in rooms:
         cx, cy = to_img(r["centre_mm"])
-        txt = f"{r['surface_m2']:.2f}"
+        txt = f"{r['surface_m2']:.2f}" + ("*" if r.get("modification_auto") else "")
         ok = r["surface_lue_m2"] is not None and isinstance(r["surface_lue_m2"], float)
         col = (0, 120, 0) if ok and abs(r["ecart_pct"]) <= 3 else ((0, 0, 200) if ok else (90, 90, 90))
         cv2.putText(im, txt, (int(cx) - 28, int(cy)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 1, cv2.LINE_AA)
         if ok:
             cv2.putText(im, f"({r['surface_lue_m2']})", (int(cx) - 28, int(cy) + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.4, col, 1, cv2.LINE_AA)
+    if any(r.get("modification_auto") for r in rooms):
+        cv2.putText(im, "* = piece modifiee automatiquement (decoupe / fusion d'apres la surface ecrite)", (10, H - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1, cv2.LINE_AA)
     cv2.imwrite(str(path), im)
     return str(path)
 

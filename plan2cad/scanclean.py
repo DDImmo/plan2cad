@@ -169,7 +169,7 @@ def group_furniture(polys, gap_mm: float = 120.0, small_max_mm: float = 900.0, f
         Pall = np.vstack([samples[i] for i in ids])
         (cx, cy), (w, h), ang = cv2.minAreaRect(Pall.astype(np.float32))
         long_, short = max(w, h), min(w, h)
-        if long_ > 4500.0 or short < 200.0:
+        if long_ > 6000.0 or short < 200.0:
             continue
         box = cv2.boxPoints(((cx, cy), (w, h), ang)).astype(float)
         edges = [(box[k], box[(k + 1) % 4]) for k in range(4)]
@@ -184,7 +184,7 @@ def group_furniture(polys, gap_mm: float = 120.0, small_max_mm: float = 900.0, f
 
         frac_rect = float((dist_edge(Pall) <= fit_tol_mm).mean())
         shape = None
-        if frac_rect >= 0.6 or (long_ <= small_max_mm and frac_rect >= 0.25):
+        if frac_rect >= 0.5 or (long_ <= small_max_mm and frac_rect >= 0.25):
             shape = np.vstack([box, box[:1]])
         else:
             c0 = Pall.mean(0)
@@ -401,3 +401,51 @@ def tidy_furniture(polys, scale: float, facade_band_mm: float = 500.0, min_ext_m
         if len(Q) != len(P) or not np.allclose(Q, P):
             p.pts = Q; n_fix += 1
     return n_det, n_fix
+
+
+def split_chairs(polys, tol_mm: float = 45.0, r_mm=(180.0, 450.0), min_span_deg: float = 200.0, layer: str = "ARC-MOBILIER",
+                 circle_layer: str = "ARC-MOBILIER"):
+    """Sépare les sièges ronds des tables : sur chaque tracé de mobilier, un sous-tracé d'au moins 5 sommets qui épouse un
+    cercle de 18 à 45 cm de rayon sur plus de `min_span_deg` est un siège. Il devient un cercle propre ; le reste du tracé
+    (la table) est conservé en tronçons. Renvoie (liste, nb de sièges)."""
+    out, n = [], 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer != layer or len(P) < 5:
+            out.append(p)
+            continue
+        if p.closed:
+            P = np.vstack([P, P[:1]])
+        pieces, circles, i, start = [], [], 0, 0
+        while i < len(P) - 4:
+            best = None
+            for j in range(i + 4, len(P)):
+                c = _fit_circle(P[i:j + 1])
+                if c is None or c[3] > tol_mm or not (r_mm[0] <= c[2] <= r_mm[1]):
+                    break
+                best = (j, c)
+            ok = False
+            if best is not None:
+                j, (cx, cy, r, _) = best
+                a = np.unwrap(np.arctan2(P[i:j + 1, 1] - cy, P[i:j + 1, 0] - cx))
+                ok = np.degrees(abs(a[-1] - a[0])) >= min_span_deg
+            if ok:
+                if i - start >= 1:
+                    pieces.append(P[start:i + 1])
+                t = np.linspace(0, 2 * np.pi, 25)
+                circles.append(np.c_[cx + r * np.cos(t), cy + r * np.sin(t)])
+                start = i = j
+            else:
+                i += 1
+        if not circles:
+            out.append(p)
+            continue
+        if len(P) - start >= 2:
+            pieces.append(P[start:])
+        for Q in pieces:
+            if len(Q) >= 2:
+                out.append(Poly(Q, p.layer, False, p.width, p.disc))
+        for C in circles:
+            out.append(Poly(C, circle_layer, True, p.width, p.disc))
+            n += 1
+    return out, n

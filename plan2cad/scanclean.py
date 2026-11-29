@@ -245,3 +245,97 @@ def dedupe_polys(polys, tol_mm: float = 70.0, cover: float = 0.7, step_mm: float
                 dead.add(i)
                 break
     return [p for p in polys if not any(p is cand[i] for i in dead)], len(dead)
+
+
+def _fit_circle(P):
+    """Cercle moyen (Kasa) : (cx, cy, r, écart max) ou None."""
+    x, y = P[:, 0], P[:, 1]
+    A = np.c_[2 * x, 2 * y, np.ones(len(P))]
+    try:
+        sol = np.linalg.lstsq(A, x * x + y * y, rcond=None)[0]
+    except np.linalg.LinAlgError:
+        return None
+    cx, cy = sol[0], sol[1]
+    r2 = sol[2] + cx * cx + cy * cy
+    if r2 <= 0:
+        return None
+    r = float(np.sqrt(r2))
+    return cx, cy, r, float(np.abs(np.hypot(x - cx, y - cy) - r).max())
+
+
+def fit_arcs(polys, layers, tol_mm: float, r_mm=(500.0, 9000.0), min_span_deg: float = 25.0, max_span_deg: float = 120.0, step_deg: float = 6.0):
+    """Remplace les chaînes polygonales qui épousent un cercle (coins arrondis, tourelles) par un vrai arc échantillonné :
+    sur chaque tracé ouvert des calques `layers`, on cherche le plus long sous-tracé d'au moins 4 sommets dont l'écart au cercle
+    ajusté reste ≤ `tol_mm`, de rayon plausible et d'ouverture ≥ `min_span_deg`. Les extrémités sont conservées (le raccord
+    avec les murs droits ne bouge pas). Renvoie (liste, nb d'arcs ajustés)."""
+    out, n = [], 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer not in layers or p.closed or len(P) < 4:
+            out.append(p)
+            continue
+        pieces, i, changed = [], 0, False
+        while i < len(P) - 3:
+            best = None
+            for j in range(i + 3, len(P)):
+                c = _fit_circle(P[i:j + 1])
+                if c is None or c[3] > tol_mm or not (r_mm[0] <= c[2] <= r_mm[1]):
+                    break
+                best = (j, c)
+            if best is None:
+                pieces.append(P[i:i + 1]); i += 1; continue
+            j, (cx, cy, r, _) = best
+            a = np.unwrap(np.arctan2(P[i:j + 1, 1] - cy, P[i:j + 1, 0] - cx))
+            span = abs(a[-1] - a[0])
+            mono = np.all(np.diff(a) * np.sign(a[-1] - a[0]) > 0)
+            if not (min_span_deg <= np.degrees(span) <= max_span_deg) or not mono:
+                pieces.append(P[i:i + 1]); i += 1; continue
+            m = max(2, int(np.ceil(np.degrees(span) / step_deg)))
+            t = np.linspace(a[0], a[-1], m + 1)
+            arc = np.c_[cx + r * np.cos(t), cy + r * np.sin(t)]
+            arc[0], arc[-1] = P[i], P[j]
+            pieces.append(arc[:-1] if j < len(P) - 1 else arc)
+            n += 1
+            changed = True
+            i = j
+            if j == len(P) - 1:
+                i = len(P)
+        if i < len(P):
+            pieces.append(P[i:])
+        Q = np.vstack(pieces)
+        out.append(Poly(Q, p.layer, p.closed, p.width, p.disc) if changed else p)
+    return out, n
+
+
+def merge_parallel(polys, layers, max_gap_mm: float = 380.0, min_overlap: float = 0.6, ang_tol: float = 3.0):
+    """Fusionne les lignes de mur quasi confondues : deux segments droits parallèles distants de moins de `max_gap_mm`
+    (deux faces d'un même mur, traits relevés deux fois) dont l'un est couvert à plus de `min_overlap` par l'autre :
+    on garde le plus long. Renvoie (liste, nb retirés)."""
+    seg = []
+    for k, p in enumerate(polys):
+        P = np.asarray(p.pts, float)
+        if p.layer in layers and len(P) == 2 and not p.closed:
+            d = P[1] - P[0]
+            L = float(np.hypot(*d))
+            if L >= 800:
+                seg.append((k, P, L, np.degrees(np.arctan2(d[1], d[0])) % 180.0))
+    dead = set()
+    seg.sort(key=lambda s: s[2])                     # on traite d'abord les plus courts
+    for ia, (ka, A, LA, aa) in enumerate(seg):
+        u = (A[1] - A[0]) / LA
+        nrm = np.array([-u[1], u[0]])
+        for kb, B, LB, ab in seg[ia + 1:]:
+            if kb in dead or LB < LA:
+                continue
+            da = abs(aa - ab)
+            if min(da, 180.0 - da) > ang_tol:
+                continue
+            off = [float((b - A[0]) @ nrm) for b in B]
+            if abs(np.mean(off)) > max_gap_mm or abs(off[0] - off[1]) > max_gap_mm * 0.5:
+                continue
+            t = [float((b - A[0]) @ u) for b in B]
+            ov = min(LA, max(t)) - max(0.0, min(t))
+            if ov >= min_overlap * LA:
+                dead.add(ka)
+                break
+    return [p for k, p in enumerate(polys) if k not in dead], len(dead)

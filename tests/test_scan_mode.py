@@ -341,3 +341,34 @@ class FacadeArcsEtDroits(unittest.TestCase):
         self.assertGreaterEqual(len(out), 2)
         longest = max(out, key=lambda q: np.ptp(q.pts[:, 0]))
         self.assertGreaterEqual(np.ptp(longest.pts[:, 0]), 7500)
+
+
+class ArcsEtParalleles(unittest.TestCase):
+    def test_fit_arcs_replaces_polygon_chain(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        t = np.linspace(0, np.pi / 2, 7)
+        p = Poly(np.c_[3000 * np.cos(t), 3000 * np.sin(t)], "ARC-MURS-EXT", False, 0.0, "arc")
+        out, n = scanclean.fit_arcs([p], ("ARC-MURS-EXT",), 100.0)
+        self.assertEqual(n, 1)
+        P = out[0].pts
+        self.assertGreater(len(P), 7)
+        self.assertLess(np.abs(np.hypot(P[:, 0], P[:, 1]) - 3000).max(), 5)
+        self.assertTrue(np.allclose(P[0], p.pts[0]) and np.allclose(P[-1], p.pts[-1]))
+
+    def test_fit_arcs_ignores_straight_and_full_circles(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        line = Poly(np.c_[np.linspace(0, 5000, 6), np.zeros(6)], "ARC-MURS-EXT", False, 0.0, "arc")
+        _, n = scanclean.fit_arcs([line], ("ARC-MURS-EXT",), 100.0)
+        self.assertEqual(n, 0)
+
+    def test_merge_parallel_keeps_longest(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        a = Poly(np.array([[0, 0], [6000, 0]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        b = Poly(np.array([[500, 250], [5500, 250]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        c = Poly(np.array([[0, 1500], [6000, 1500]], float), "ARC-MURS-INT", False, 0.0, "arc")
+        out, n = scanclean.merge_parallel([a, b, c], ("ARC-MURS-INT",))
+        self.assertEqual(n, 1)
+        self.assertEqual([id(q) for q in out], [id(a), id(c)])

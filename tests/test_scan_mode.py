@@ -500,3 +500,26 @@ class LongueurConnue(unittest.TestCase):
             rc.recale_known_length(d, 25000.0, log=lambda *a: None)       # idempotent : repart de l'original
             P = np.vstack([e["pts"] for e in read_dxf(str(arc))[0] if e["layer"] == "ARC-MURS-EXT"])
             self.assertAlmostEqual(float(np.ptp(P, 0).max()), 25000.0, delta=5)
+
+
+class DecoupeAuto(unittest.TestCase):
+    def _ents(self, with_line=True):
+        box = np.array([[0, 0], [8000, 0], [8000, 6000], [0, 6000], [0, 0.0]])
+        ents = [dict(type="poly", layer="ARC-MURS-EXT", pts=box, closed=False)]
+        if with_line:
+            ents.append(dict(type="poly", layer="ARC-MOBILIER", pts=np.array([[300, 3000], [7700, 3000.0]]), closed=False))
+        return ents
+
+    def test_oversized_room_is_cut_where_printed_area_says(self):
+        from plan2cad import metres
+        txt = [dict(s="24 m²", pos=(4000, 1500), height=200, angle=0.0)]
+        rooms, info = metres.compute_rooms(self._ents(), txt, px_mm=20.0)
+        self.assertEqual(info["decoupes_auto"], 1)
+        r = [x for x in rooms if x["surface_lue_m2"] == 24.0][0]
+        self.assertAlmostEqual(r["surface_m2"], 24.0, delta=1.5)
+
+    def test_no_cut_when_area_is_consistent_or_unknown(self):
+        from plan2cad import metres
+        _, i1 = metres.compute_rooms(self._ents(), [dict(s="46 m²", pos=(4000, 1500), height=200, angle=0.0)], px_mm=20.0)
+        _, i2 = metres.compute_rooms(self._ents(), [], px_mm=20.0)
+        self.assertEqual((i1["decoupes_auto"], i2["decoupes_auto"]), (0, 0))

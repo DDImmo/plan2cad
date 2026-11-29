@@ -30,6 +30,7 @@ MIN_WALL_MM = 600.0
 SMALL_UNLABELLED_M2 = 1.0     # sous ce seuil, une zone sans surface écrite n'est pas comptée comme pièce
 FURNITURE_MAX_M2 = 3.5        # une zone fermée plus petite, sans porte et adossée à une seule pièce est du mobilier
 CUT_LAYERS = ("ARC-MOBILIER", "ARC-DETAIL")      # traits pouvant être un mur manquant (découpe automatique d'une pièce trop grande)
+MERGE_MAX_M2 = 8.0                                 # taille max d'une zone sans libellé rendue à la pièce voisine trop petite
 WINDOW_LAYER = "ARC-FENETRE"
 DOOR_LAYER = "ARC-PORTE"
 
@@ -209,6 +210,56 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
             merged.add(l)
     rooms = [rm for rm in rooms if rm["label"] not in merged]
 
+    # pièce plus PETITE que sa surface écrite : un faux mur (trait de façade, allège) la sépare d'une zone voisine sans libellé.
+    # On lui rend ce voisin (un ou deux, de moins de MERGE_MAX_M2 chacun) si la somme tombe à moins de 15 % de la surface écrite
+    # et améliore l'écart d'au moins 10 points.
+    def _stated_of(rm):
+        v = []
+        for a_, p in areas_txt:
+            xi = int(round((p[0] - org[0]) / px_mm)); yi = int(round((p[1] - org[1]) / px_mm))
+            if 0 <= xi < W and 0 <= yi < H and lab[yi, xi] == rm["label"]:
+                v.append(a_)
+        return v
+    n_fus = 0
+    if areas_txt:
+        import itertools
+        by_label = {rm["label"]: rm for rm in rooms}
+        stated_by = {rm["label"]: _stated_of(rm) for rm in rooms}
+        gone = set()
+        for rm in sorted(rooms, key=lambda r: r["area"]):
+            st_ = stated_by[rm["label"]]
+            if len(st_) != 1 or rm["label"] in gone or rm["area"] >= 0.75 * st_[0]:
+                continue
+            P_ = st_[0]
+            x, y, w, h = rm["bbox"]
+            pad = reach0 + 2
+            x0, y0, x1, y1 = max(x - pad, 0), max(y - pad, 0), min(x + w + pad, W), min(y + h + pad, H)
+            ring = cv2.dilate(rm["mask"][y0:y1, x0:x1], cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach0 + 1, 2 * reach0 + 1)))
+            ids = [int(v) for v in np.unique(lab[y0:y1, x0:x1][ring > 0]) if int(v) in by_label and int(v) not in (rm["label"],) and int(v) not in gone]
+            ids = [i for i in ids if not stated_by[i] and by_label[i]["area"] <= MERGE_MAX_M2]
+            err0 = abs(rm["area"] - P_) / P_
+            best = None
+            for k in (1, 2):
+                for sub in itertools.combinations(ids, k):
+                    A2 = rm["area"] + sum(by_label[i]["area"] for i in sub)
+                    e2 = abs(A2 - P_) / P_
+                    if e2 <= 0.15 and err0 - e2 >= 0.10 and (best is None or e2 < best[0]):
+                        best = (e2, sub)
+            if best is None:
+                continue
+            for i in best[1]:
+                rm["area"] += by_label[i]["area"]
+                rm["mask"] = cv2.bitwise_or(rm["mask"], by_label[i]["mask"])
+                gone.add(i)
+            cm = cv2.morphologyEx(rm["mask"], cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach0 + 1, 2 * reach0 + 1)))
+            cs, _ = cv2.findContours(cm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            if cs:
+                c = max(cs, key=cv2.contourArea)
+                rm["poly"] = cv2.approxPolyDP(c, 0.6, True).reshape(-1, 2).astype(float) * px_mm + org
+                rm["per"] = cv2.arcLength(c, True) * px_mm / 1000.0
+            n_fus += 1
+        rooms = [rm for rm in rooms if rm["label"] not in gone]
+
     out = []
     dm = [(np.asarray(e["pts"]).mean(0), float(np.hypot(*(e["pts"][1] - e["pts"][0])))) for e in doors]
     wm = [np.asarray(e["pts"]).mean(0) for e in wins]
@@ -248,7 +299,7 @@ def compute_rooms(ents, texts=(), px_mm: float = 10.0, wall_gap_mm: float = 320.
         if r_["surface_lue_m2"] is None and r_["surface_m2"] < SMALL_UNLABELLED_M2:
             continue                                   # débris < 1 m² sans surface écrite (quarts de porte, mobilier, bouts de mur)
         out.append(r_)
-    info = dict(px_mm=px_mm, grille=[W, H], decoupes_auto=n_cuts, pieces=len(out), portes_fermees=len(doors), fenetres=len(wins), origine_mm=org.tolist())
+    info = dict(px_mm=px_mm, grille=[W, H], decoupes_auto=n_cuts, fusions_auto=n_fus, pieces=len(out), portes_fermees=len(doors), fenetres=len(wins), origine_mm=org.tolist())
     return out, info
 
 

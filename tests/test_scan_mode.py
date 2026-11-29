@@ -523,3 +523,23 @@ class DecoupeAuto(unittest.TestCase):
         _, i1 = metres.compute_rooms(self._ents(), [dict(s="46 m²", pos=(4000, 1500), height=200, angle=0.0)], px_mm=20.0)
         _, i2 = metres.compute_rooms(self._ents(), [], px_mm=20.0)
         self.assertEqual((i1["decoupes_auto"], i2["decoupes_auto"]), (0, 0))
+
+
+class FusionAuto(unittest.TestCase):
+    def _ents(self):
+        box = np.array([[0, 0], [8000, 0], [8000, 4000], [0, 4000], [0, 0.0]])
+        return [dict(type="poly", layer="ARC-MURS-EXT", pts=box, closed=False),
+                dict(type="poly", layer="ARC-MURS-INT", pts=np.array([[6000, 0], [6000, 4000.0]]), closed=False)]
+
+    def test_small_room_takes_unlabelled_neighbour_when_it_matches_printed_area(self):
+        from plan2cad import metres
+        rooms, info = metres.compute_rooms(self._ents(), [dict(s="34 m²", pos=(3000, 2000), height=200, angle=0.0)], px_mm=20.0)
+        self.assertEqual(info["fusions_auto"], 1)
+        self.assertEqual(len(rooms), 1)
+        self.assertAlmostEqual(rooms[0]["surface_m2"], 32.0, delta=1.0)
+
+    def test_no_merge_when_area_already_fits(self):
+        from plan2cad import metres
+        rooms, info = metres.compute_rooms(self._ents(), [dict(s="24 m²", pos=(3000, 2000), height=200, angle=0.0)], px_mm=20.0)
+        self.assertEqual(info["fusions_auto"], 0)
+        self.assertEqual(len(rooms), 2)

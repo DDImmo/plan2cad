@@ -661,3 +661,37 @@ def drop_odd_door_strokes(polys):
         if not ok:
             p.layer = "ARC-DETAIL"; n += 1
     return n
+
+
+def drop_irregular(polys, layers=("ARC-MOBILIER",), straight_tol_mm: float = 60.0, circle_rel: float = 0.06,
+                   axis_tol_deg: float = 4.0, min_seg_mm: float = 150.0):
+    """Écarte les tracés qui ne sont ni droits ni arrondis, donc des artefacts de numérisation : un tracé ouvert de `layers`
+    est conservé s'il est (a) quasi droit (écart à sa corde ≤ `straight_tol_mm`), (b) un arc de cercle (écart ≤ `circle_rel`·r),
+    ou (c) rectiligne (tous les côtés de plus de `min_seg_mm` à ≤ `axis_tol_deg` des axes, ou sur une même direction dominante).
+    Sinon → ARC-DETAIL (jamais effacé : le calque reste récupérable). Renvoie le nombre de tracés écartés."""
+    n = 0
+    for p in polys:
+        P = np.asarray(p.pts, float)
+        if p.layer not in layers or p.closed or len(P) < 3:
+            continue
+        chord = P[-1] - P[0]
+        Lc = float(np.hypot(*chord))
+        if Lc > 1e-6:
+            u = chord / Lc
+            dev = float(np.abs((P - P[0]) @ np.array([-u[1], u[0]])).max())
+        else:
+            dev = float(np.ptp(P, 0).max())
+        if dev <= straight_tol_mm:
+            continue
+        c = _fit_circle(P)
+        if c is not None and 150.0 <= c[2] <= 9000.0 and c[3] <= circle_rel * c[2]:
+            continue
+        d = P[1:] - P[:-1]
+        L = np.hypot(*d.T)
+        long_ = L >= min_seg_mm
+        if long_.sum() >= 1:
+            ang = np.degrees(np.arctan2(np.abs(d[long_, 1]), np.abs(d[long_, 0])))
+            if np.all((ang <= axis_tol_deg) | (ang >= 90.0 - axis_tol_deg)) and L[~long_].sum() <= 0.25 * L.sum():
+                continue
+        p.layer = "ARC-DETAIL"; n += 1
+    return n

@@ -464,3 +464,18 @@ class PetitsTraits(unittest.TestCase):
         d = scanclean.drop_odd_door_strokes([door, odd, opening])
         self.assertEqual((speck.layer, touching.layer), ("ARC-DETAIL", "ARC-MOBILIER"))
         self.assertEqual((door.layer, odd.layer, opening.layer), ("ARC-PORTE", "ARC-DETAIL", "ARC-PORTE"))
+
+
+class TraitsIrreguliers(unittest.TestCase):
+    def test_drop_irregular_keeps_straight_arc_rectilinear(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        mk = lambda P: Poly(np.array(P, float), "ARC-MOBILIER", False, 0.0, "arc")
+        straight = mk([[0, 0], [1000, 20], [2000, -10], [3000, 0]])
+        t = np.linspace(0, np.pi / 2, 9)
+        arc = mk(np.c_[1500 * np.cos(t), 1500 * np.sin(t)])
+        ell = mk([[0, 0], [1500, 0], [1500, 900], [400, 900]])
+        wob = mk([[0, 0], [400, 250], [700, -100], [1100, 300], [1500, 0], [1800, 350]])
+        n = scanclean.drop_irregular([straight, arc, ell, wob])
+        self.assertEqual(n, 1)
+        self.assertEqual([p.layer for p in (straight, arc, ell, wob)], ["ARC-MOBILIER"] * 3 + ["ARC-DETAIL"])

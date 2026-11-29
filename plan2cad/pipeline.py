@@ -721,7 +721,9 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 # (sinon les jambages qui touchaient l'arc seraient vus comme isolés)
                 polys, n_rd, n_rm, n_re = scanclean.reclassify_small_int(polys)
                 polys, n_rd2 = scanclean.furniture_door_arcs(polys)
-                st.stats(petits_traits_ecartes=scanclean.drop_specks(polys), traits_porte_parasites=scanclean.drop_odd_door_strokes(polys))
+                polys, _n_runs = scanclean.split_runs(polys, ("ARC-MOBILIER",), 0.5 * scale, min_len_mm=700.0)   # garde les côtés droits d'un contour sinueux
+                st.stats(petits_traits_ecartes=scanclean.drop_specks(polys), traits_porte_parasites=scanclean.drop_odd_door_strokes(polys),
+                         traits_irreguliers=scanclean.drop_irregular(polys))
                 st.stats(arcs_porte_corriges=n_rd + n_rd2, murs_vers_meubles=n_rm, facades_corrigees=n_re)
                 # murs en double trait (deux faces parallèles) : axe + épaisseur réelle
                 wl3 = [q.pts for q in polys if q.layer in ("ARC-MURS-INT", "ARC-MURS-EXT")]

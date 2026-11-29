@@ -701,6 +701,7 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 polys, n_meub2, n_abs2 = scanclean.group_furniture(polys, gap_mm=260.0, fit_tol_mm=70.0, hull_fill=True)   # bureaux dessinés à main levée
                 n_meub += n_meub2; n_abs += n_abs2
                 polys, n_dup = scanclean.dedupe_polys(polys)
+                polys, n_join = scanclean.join_chains(polys, ("ARC-MURS-EXT",))
                 polys, n_arcs = scanclean.fit_arcs(polys, ("ARC-MURS-EXT",), 1.0 * scale)
                 polys, n_par = scanclean.merge_parallel(polys, ("ARC-MURS-INT",), max_gap_mm=380.0)
                 n_rd = n_rm = n_re = 0

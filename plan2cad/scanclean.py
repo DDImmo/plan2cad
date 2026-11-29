@@ -339,3 +339,65 @@ def merge_parallel(polys, layers, max_gap_mm: float = 380.0, min_overlap: float 
                 dead.add(ka)
                 break
     return [p for k, p in enumerate(polys) if k not in dead], len(dead)
+
+
+def tidy_furniture(polys, scale: float, facade_band_mm: float = 500.0, min_ext_mm: float = 250.0, axis_tol_deg: float = 7.0):
+    """Remet le mobilier au propre :
+      * un tracé de mobilier collé à la façade (≥ 70 % de sa longueur à moins de `facade_band_mm` d'un mur EXT) est la face
+        intérieure de la façade épaisse, pas un meuble : → ARC-DETAIL ;
+      * les fragments de moins de `min_ext_mm` d'étendue sont du bruit : → ARC-DETAIL ;
+      * les tracés restants sont simplifiés (Douglas-Peucker, 0,4 mm papier) et leurs côtés presque horizontaux / verticaux
+        (≤ `axis_tol_deg`, ≥ 150 mm) sont redressés.
+    Renvoie (nb vers détail, nb tracés redressés)."""
+    from scipy.spatial import cKDTree
+    ext = [np.asarray(p.pts, float) for p in polys if p.layer == "ARC-MURS-EXT"]
+    tree = None
+    if ext:
+        S = []
+        for P in ext:
+            for a, b in zip(P[:-1], P[1:]):
+                n = max(1, int(np.hypot(*(b - a)) / 80.0))
+                S.append(a + (b - a) * np.linspace(0, 1, n + 1)[:-1, None])
+        tree = cKDTree(np.vstack(S))
+    n_det = n_fix = 0
+    for p in polys:
+        if p.layer != "ARC-MOBILIER":
+            continue
+        P = np.asarray(p.pts, float)
+        if len(P) < 2:
+            continue
+        if np.ptp(P, 0).max() < min_ext_mm:
+            p.layer = "ARC-DETAIL"; n_det += 1; continue
+        if tree is not None:
+            seg = []
+            for a, b in zip(P[:-1], P[1:]):
+                n = max(1, int(np.hypot(*(b - a)) / 80.0))
+                seg.append(a + (b - a) * np.linspace(0, 1, n + 1)[:-1, None])
+            seg = np.vstack(seg + [P[-1:]])
+            dist = tree.query(seg)[0]
+            near = float((dist <= facade_band_mm).mean()) >= 0.7
+            offset = (not p.closed and len(P) >= 3 and np.ptp(P, 0).max() >= 700.0 and 250.0 <= np.median(dist) <= 1100.0
+                      and float(np.std(dist)) <= 110.0)             # courbe parallèle à la façade : doublage / allège, pas un meuble
+            if near or offset:
+                p.layer = "ARC-DETAIL"; n_det += 1; continue
+        Q = P
+        if len(P) >= 3 and np.ptp(P, 0).max() > 1200.0:        # sièges et petits objets ronds restent ronds
+            Q = cv2.approxPolyDP(P.astype(np.float32).reshape(-1, 1, 2), 0.25 * scale, bool(p.closed)).reshape(-1, 2).astype(float)
+            if len(Q) < 2:
+                Q = P
+        Q = Q.copy()
+        m = len(Q) if p.closed else len(Q) - 1
+        for i in range(m):
+            j = (i + 1) % len(Q)
+            d = Q[j] - Q[i]
+            L = float(np.hypot(*d))
+            if L < 150.0:
+                continue
+            ang = np.degrees(np.arctan2(abs(d[1]), abs(d[0])))
+            if ang <= axis_tol_deg:
+                Q[i, 1] = Q[j, 1] = (Q[i, 1] + Q[j, 1]) / 2
+            elif ang >= 90 - axis_tol_deg:
+                Q[i, 0] = Q[j, 0] = (Q[i, 0] + Q[j, 0]) / 2
+        if len(Q) != len(P) or not np.allclose(Q, P):
+            p.pts = Q; n_fix += 1
+    return n_det, n_fix

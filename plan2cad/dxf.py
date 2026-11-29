@@ -14,6 +14,10 @@ def _f(v) -> str:
     return f"{float(v):.4f}"
 
 
+# calques d'aide (lus par les métrés) : écrits ÉTEINTS (couleur négative), ils ne doublent pas les murs à l'écran
+HIDDEN_LAYERS = ("ARC-MURS-TRAME",)
+
+
 def write_dxf(path, entities, layer_colors: dict[str, int]):
     """entities : liste de tuples
         ("polyline", layer, pts(N,2|3), closed)
@@ -41,7 +45,7 @@ def write_dxf(path, entities, layer_colors: dict[str, int]):
     g(0, "ENDTAB")
     g(0, "TABLE"); g(2, "LAYER"); g(70, len(layers))
     for name, col in layers.items():
-        g(0, "LAYER"); g(2, name); g(70, 0); g(62, int(col)); g(6, "CONTINUOUS")
+        g(0, "LAYER"); g(2, name); g(70, 0); g(62, -abs(int(col)) if name in HIDDEN_LAYERS else int(col)); g(6, "CONTINUOUS")
     g(0, "ENDTAB")
     g(0, "ENDSEC")
 

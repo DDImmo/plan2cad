@@ -41,7 +41,8 @@ def main():
         return img
 
     layers = [L for L in ORDER if L in by] + [L for L in by if L not in ORDER and L in CHARTER]
-    cv2.imwrite(str(out / "rendu_complet.png"), draw(layers, a.width))
+    from plan2cad.dxf import HIDDEN_LAYERS
+    cv2.imwrite(str(out / "rendu_complet.png"), draw([L for L in layers if L not in HIDDEN_LAYERS], a.width))     # calques éteints non dessinés
     panels = []
     for L in layers:
         im = draw([L], 700)

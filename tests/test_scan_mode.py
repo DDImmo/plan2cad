@@ -287,3 +287,30 @@ class NettoyageScan(unittest.TestCase):
         closed = [p for p in out if p.closed]
         self.assertEqual(len(closed), 1)
         self.assertEqual(len([p for p in out if p.layer == "ARC-MOBILIER"]), 2)    # le meuble + le fragment isolé
+
+
+class Doublons(unittest.TestCase):
+    def test_overlapping_lines_removed_by_priority(self):
+        from plan2cad import scanclean
+        from plan2cad.model import Poly
+        mk = lambda pts, lay: Poly(np.array(pts, float), lay, False, 0.0, "arc")
+        wall = mk([[0, 0], [4000, 0]], "ARC-MURS-INT")
+        wall_dup = mk([[0, 30], [3900, 25]], "ARC-MURS-INT")               # même calque : le plus court part
+        door_leaf = mk([[500, 10], [1300, 10]], "ARC-PORTE")               # porte > mur : le morceau de mur recouvert part
+        table = mk([[0, 3000], [2000, 3000]], "ARC-MOBILIER")
+        trame = mk([[0, 0], [4000, 0]], "ARC-MURS-TRAME")                  # jamais touchée
+        out, n = scanclean.dedupe_polys([wall, wall_dup, door_leaf, table, trame])
+        has = lambda q: any(o is q for o in out)
+        self.assertTrue(has(trame) and has(table) and has(wall) and has(door_leaf))
+        self.assertFalse(has(wall_dup))
+        self.assertEqual(n, 1)
+
+    def test_trame_written_hidden(self):
+        import tempfile, os
+        from plan2cad import dxf
+        d = tempfile.mkdtemp()
+        f = os.path.join(d, "t.dxf")
+        dxf.write_dxf(f, [], {"ARC-MURS-TRAME": 8, "ARC-MURS-INT": 7})
+        txt = open(f).read().split("\n")
+        i = txt.index("ARC-MURS-TRAME")
+        self.assertIn("-8", [t.strip() for t in txt[i:i + 8]])

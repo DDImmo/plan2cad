@@ -690,7 +690,8 @@ def vectorize_source(run: Run, tag: str, src: dict, opts: Options) -> SourceResu
                 # murs droits et sans doublons, mobilier regroupé en meubles (voir scanclean.py)
                 polys, n_fix, n_mrg = scanclean.straighten_merge(polys, ("ARC-MURS-EXT", "ARC-MURS-INT"), 2.0 * scale)
                 polys, n_meub, n_abs = scanclean.group_furniture(polys)
-                st.stats(murs_droits=n_fix, doublons_fusionnes=n_mrg, meubles_regroupes=n_meub, fragments_absorbes=n_abs)
+                polys, n_dup = scanclean.dedupe_polys(polys)
+                st.stats(doublons_supprimes=n_dup, murs_droits=n_fix, doublons_fusionnes=n_mrg, meubles_regroupes=n_meub, fragments_absorbes=n_abs)
             st.stats(obliques=f"{ost['obliques_droites']} droites, {ost['arcs_nets']} arcs nets, "
                               f"{ost['obliques_alignees']} angles alignés")
             wl2 = [q for q in polys if q.layer in ("ARC-MURS-INT", "ARC-MURS-EXT")]
